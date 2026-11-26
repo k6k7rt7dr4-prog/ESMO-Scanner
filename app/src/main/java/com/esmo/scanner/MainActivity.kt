@@ -80,12 +80,13 @@ sealed interface Scr {
     data class DocS(val id: String) : Scr
     data class Edit(val id: String, val page: String) : Scr
     data class Crop(val id: String, val page: String) : Scr
+    data class Annotate(val id: String, val page: String) : Scr
     data class TextS(val id: String, val initial: String? = null) : Scr
     data class Sign(val id: String) : Scr
 }
 
 /** Modes for Google's smart scanner (single review flow). Continuous book scanning uses Scr.Batch. */
-enum class ScanMode { NORMAL, ID, OCR }
+enum class ScanMode { NORMAL, ID, OCR, PASSPORT }
 
 class Actions(
     val go: (Scr) -> Unit,
@@ -220,10 +221,13 @@ fun MainApp(act: FragmentActivity) {
                     val name = when (m) {
                         ScanMode.ID -> ctx.getString(R.string.name_id_card, nowStamp())
                         ScanMode.OCR -> ctx.getString(R.string.name_text, nowStamp())
+                        ScanMode.PASSPORT -> ctx.getString(R.string.name_passport, nowStamp())
                         else -> ctx.getString(R.string.name_doc, nowStamp())
                     }
                     val doc = t?.let { Store.load(it) } ?: Store.create(name)
-                    if (m == ScanMode.ID && uris.size >= 2) {
+                    if (m == ScanMode.PASSPORT) {
+                        Img.loadUri(ctx, uris[0])?.let { Store.addBitmap(doc, Img.passport(it)) }
+                    } else if (m == ScanMode.ID && uris.size >= 2) {
                         val a = Img.loadUri(ctx, uris[0])
                         val b = Img.loadUri(ctx, uris[1])
                         if (a != null && b != null) Store.addBitmap(doc, Img.idCard(a, b))
@@ -284,6 +288,7 @@ fun MainApp(act: FragmentActivity) {
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
             .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
         if (m == ScanMode.ID) b.setPageLimit(2)
+        if (m == ScanMode.PASSPORT) b.setPageLimit(1)
         if (m == ScanMode.OCR) b.setPageLimit(10)
         GmsDocumentScanning.getClient(b.build()).getStartScanIntent(act)
             .addOnSuccessListener { scanL.launch(IntentSenderRequest.Builder(it).build()) }
@@ -318,6 +323,7 @@ fun MainApp(act: FragmentActivity) {
             is Scr.DocS -> DocScreen(cur.id, actions)
             is Scr.Edit -> EditScreen(cur.id, cur.page, actions)
             is Scr.Crop -> CropScreen(cur.id, cur.page, actions)
+            is Scr.Annotate -> AnnotateScreen(cur.id, cur.page, actions)
             is Scr.TextS -> TextScreen(cur.id, cur.initial, actions)
             is Scr.Sign -> SignScreen(cur.id, actions)
         }

@@ -115,6 +115,29 @@ fun EditScreen(id: String, page: String, a: Actions) {
         }
     }
 
+    var askSplit by remember { mutableStateOf(false) }
+    fun splitBook(rightFirst: Boolean) {
+        scope.launch {
+            Busy.msg = ctx.getString(R.string.busy_processing, 1, 1)
+            try {
+                withContext(Dispatchers.IO) {
+                    val b = Img.decode(file, 3000) ?: return@withContext
+                    val gx = Cv.gutterX(b).coerceIn(1, b.width - 1)
+                    val left = Bitmap.createBitmap(b, 0, 0, gx, b.height)
+                    val right = Bitmap.createBitmap(b, gx, 0, b.width - gx, b.height)
+                    val n = Store.replacePage(d, page, if (rightFirst) right else left) ?: return@withContext
+                    Store.addOriginal(d, if (rightFirst) left else right, PageSrc(""), d.pages.indexOf(n) + 1)
+                    Store.save(d)
+                }
+                a.back()
+            } catch (e: Exception) {
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+            } finally {
+                Busy.msg = null
+            }
+        }
+    }
+
     fun ocrPage() {
         scope.launch {
             Busy.msg = ctx.getString(R.string.busy_ocr)
@@ -152,6 +175,8 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 ToolBtn(Icons.Filled.Crop, stringResource(R.string.crop)) { a.back(); a.go(Scr.Crop(d.id, page)) }
                 ToolBtn(Icons.Filled.RotateLeft, stringResource(R.string.rotate_left)) { rot -= 90 }
                 ToolBtn(Icons.Filled.RotateRight, stringResource(R.string.rotate_right)) { rot += 90 }
+                ToolBtn(Icons.Filled.Draw, stringResource(R.string.annotate)) { a.back(); a.go(Scr.Annotate(d.id, page)) }
+                ToolBtn(Icons.Filled.AutoStories, stringResource(R.string.split_book)) { askSplit = true }
                 ToolBtn(Icons.Filled.TextFields, stringResource(R.string.page_text)) { ocrPage() }
                 ToolBtn(Icons.Filled.Share, stringResource(R.string.share)) { Share.files(ctx, listOf(file), "image/jpeg") }
                 ToolBtn(Icons.Filled.Delete, stringResource(R.string.delete)) { Store.removePage(d, page); a.back() }
@@ -204,4 +229,11 @@ fun EditScreen(id: String, page: String, a: Actions) {
             }
         }
     }
+    if (askSplit) AlertDialog(
+        onDismissRequest = { askSplit = false },
+        title = { Text(stringResource(R.string.split_book)) },
+        text = { Text(stringResource(R.string.split_book_msg)) },
+        confirmButton = { TextButton(onClick = { askSplit = false; splitBook(true) }) { Text(stringResource(R.string.right_first)) } },
+        dismissButton = { TextButton(onClick = { askSplit = false; splitBook(false) }) { Text(stringResource(R.string.left_first)) } },
+    )
 }

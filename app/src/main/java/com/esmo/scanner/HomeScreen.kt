@@ -85,6 +85,7 @@ fun HomeScreen(a: Actions) {
         Tool(Icons.Filled.AutoStories, stringResource(R.string.t_book)) { a.go(Scr.Batch()) },
         Tool(Icons.Filled.DocumentScanner, stringResource(R.string.t_smart)) { a.scan(null, ScanMode.NORMAL) },
         Tool(Icons.Filled.Badge, stringResource(R.string.t_id)) { a.scan(null, ScanMode.ID) },
+        Tool(Icons.Filled.TravelExplore, stringResource(R.string.t_passport)) { a.scan(null, ScanMode.PASSPORT) },
         Tool(Icons.Filled.TextFields, stringResource(R.string.t_ocr)) { a.scan(null, ScanMode.OCR) },
         Tool(Icons.Filled.Collections, stringResource(R.string.t_images)) { a.pickImages(null) },
         Tool(Icons.Filled.PictureAsPdf, stringResource(R.string.t_pdf)) { a.pickPdf() },

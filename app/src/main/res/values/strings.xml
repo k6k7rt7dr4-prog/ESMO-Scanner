@@ -175,6 +175,26 @@ Tap “Scan” to capture your first one.</string>
     <string name="crop_auto">Auto detect</string>
     <string name="crop_full">Full image</string>
     <string name="crop_not_found">Couldn\'t find the page edges — drag the corners</string>
+    <string name="name_passport">Passport %1$s</string>
+    <string name="t_passport">Passport</string>
+    <string name="annotate">Annotate</string>
+    <string name="undo">Undo</string>
+    <string name="pen">Pen</string>
+    <string name="highlighter">Highlighter</string>
+    <string name="text_tool">Text</string>
+    <string name="smart_erase">Smart erase</string>
+    <string name="hint_text">Tap where you want to add text</string>
+    <string name="hint_erase">Drag a box over anything to erase it</string>
+    <string name="hint_draw">Draw with your finger</string>
+    <string name="add_text">Add text</string>
+    <string name="split_book">Split pages</string>
+    <string name="split_book_msg">Split this book spread into two pages at the fold. Which page comes first?</string>
+    <string name="right_first">Right first (Arabic)</string>
+    <string name="left_first">Left first</string>
+    <string name="two_pages">2 pages</string>
+    <string name="done">Done</string>
+    <string name="reorder">Reorder pages</string>
+    <string name="reorder_hint">Long-press a page and drag it to a new position</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>

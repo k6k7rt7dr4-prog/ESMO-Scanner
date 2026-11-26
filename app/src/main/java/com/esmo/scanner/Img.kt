@@ -82,6 +82,25 @@ object Img {
         return out
     }
 
+    /** Passport data page at true size (125 x 88 mm) at the top of an A4 page (300 dpi). */
+    fun passport(p: Bitmap): Bitmap {
+        val W = 2480
+        val H = 3508
+        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.WHITE)
+        val land = p.width >= p.height
+        val tw = if (land) 1476f else 1039f
+        val th = if (land) 1039f else 1476f
+        val s = min(tw / p.width, th / p.height)
+        val w = p.width * s
+        val h = p.height * s
+        val l = (W - w) / 2
+        val t = 300f
+        c.drawBitmap(p, null, RectF(l, t, l + w, t + h), Paint(Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
     /** corner: 0 bottom-right, 1 bottom-left, 2 top-right, 3 top-left. scale = signature width / page width. */
     fun stamp(page: Bitmap, sig: Bitmap, corner: Int, scale: Float): Bitmap {
         val out = page.copy(Bitmap.Config.ARGB_8888, true)

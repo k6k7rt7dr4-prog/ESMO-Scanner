@@ -166,21 +166,133 @@ object Cv {
                 val c = Mat(); g.convertTo(c, -1, 1.0 - 0.35 * s, 110.0 * s)
                 sf.release(); g.release(); c
             }
-            Filter.NO_INK -> {
-                // Erases coloured ink (blue/red/green pen) and keeps black print.
-                val sf = shadowFree(src)
-                val hsv = Mat(); Imgproc.cvtColor(sf, hsv, Imgproc.COLOR_RGB2HSV)
-                val mask = Mat()
-                val minSat = 110.0 - 85.0 * s
-                Core.inRange(hsv, Scalar(0.0, minSat, 30.0), Scalar(180.0, 255.0, 255.0), mask)
-                Imgproc.dilate(mask, mask, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(5.0, 5.0)))
-                sf.setTo(Scalar(255.0, 255.0, 255.0), mask)
-                hsv.release(); mask.release(); sf
-            }
+            Filter.NO_INK -> removeHandwriting(src, s)
         }
         val out = toBmp(res)
         src.release(); res.release()
         return out
+    }
+
+    /**
+     * Handwriting removal. Coloured pen is found by saturation. Dark pen is found per connected
+     * shape: printed glyphs are small and similar in height, handwriting forms big or sparse shapes
+     * (circles, ticks, scribbles). Long straight horizontal/vertical runs (tables, underlines) are
+     * protected. Strength = how aggressive.
+     */
+    private fun removeHandwriting(src: Mat, s: Float): Mat {
+        val sf = shadowFree(src)
+        val hsv = Mat()
+        Imgproc.cvtColor(sf, hsv, Imgproc.COLOR_RGB2HSV)
+        val color = Mat()
+        Core.inRange(hsv, Scalar(0.0, 110.0 - 85.0 * s, 30.0), Scalar(180.0, 255.0, 255.0), color)
+        hsv.release()
+
+        val sc = minOf(1.0, 1800.0 / max(sf.cols(), sf.rows()))
+        val g = gray(sf)
+        val gs = Mat()
+        Imgproc.resize(g, gs, Size(), sc, sc, Imgproc.INTER_AREA)
+        g.release()
+        val cs = Mat()
+        Imgproc.resize(color, cs, gs.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
+        val ink = Mat()
+        Imgproc.threshold(gs, ink, 0.0, 255.0, Imgproc.THRESH_BINARY_INV or Imgproc.THRESH_OTSU)
+        gs.release()
+        ink.setTo(Scalar(0.0), cs)
+        cs.release()
+
+        val len = max(40, ink.cols() / 12).toDouble()
+        val hl = Mat(); val vl = Mat()
+        Imgproc.morphologyEx(ink, hl, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(len, 1.0)))
+        Imgproc.morphologyEx(ink, vl, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(1.0, len)))
+        val lines = Mat()
+        Core.bitwise_or(hl, vl, lines)
+        hl.release(); vl.release()
+        Imgproc.dilate(lines, lines, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
+        val notLines = Mat()
+        Core.bitwise_not(lines, notLines)
+        Core.bitwise_and(ink, notLines, ink)
+        notLines.release()
+
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(ink, lab, st, cen, 8, org.opencv.core.CvType.CV_32S)
+        val dt = Mat()
+        Imgproc.distanceTransform(ink, dt, Imgproc.DIST_L2, 3)
+        val w = ink.cols(); val h = ink.rows()
+        val labA = IntArray(w * h); lab.get(0, 0, labA)
+        val dtA = FloatArray(w * h); dt.get(0, 0, dtA)
+        val stA = IntArray(n * 5); st.get(0, 0, stA)
+        lab.release(); st.release(); cen.release(); dt.release(); ink.release()
+
+        val maxDt = FloatArray(n)
+        for (p in labA.indices) { val l = labA[p]; if (l > 0 && dtA[p] > maxDt[l]) maxDt[l] = dtA[p] }
+        val heights = (1 until n).filter { stA[it * 5 + 4] > 15 }.map { stA[it * 5 + 3] }.sorted()
+        val med = if (heights.isEmpty()) 20.0 else heights[heights.size / 2].toDouble()
+        val remove = BooleanArray(n)
+        for (i in 1 until n) {
+            val cw = stA[i * 5 + 2]; val ch = stA[i * 5 + 3]; val a = stA[i * 5 + 4]
+            if (a < 15) continue
+            val sw = maxOf(1.0, 2.0 * maxDt[i])
+            val fill = a.toDouble() / (cw * ch)
+            val straight = (ch <= 3 * sw && cw > 8 * sw) || (cw <= 3 * sw && ch > 8 * sw)
+            if (straight) continue
+            val big = ch > (2.6 - 1.2 * s) * med || cw > (9.0 - 4.0 * s) * med
+            val sparse = fill < 0.12 + 0.08 * s && maxOf(cw, ch) > 1.5 * med
+            if (big || sparse) remove[i] = true
+        }
+        val mb = ByteArray(w * h)
+        for (p in labA.indices) if (remove[labA[p]]) mb[p] = -1
+        val maskS = Mat(h, w, org.opencv.core.CvType.CV_8UC1)
+        maskS.put(0, 0, mb)
+        val mask = Mat()
+        Imgproc.resize(maskS, mask, sf.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
+        val linesF = Mat()
+        Imgproc.resize(lines, linesF, sf.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
+        maskS.release(); lines.release()
+        Core.bitwise_or(mask, color, mask)
+        val k = odd((5 / sc).toInt())
+        Imgproc.dilate(mask, mask, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(k.toDouble(), k.toDouble())))
+        mask.setTo(Scalar(0.0), linesF)
+        sf.setTo(Scalar(255.0, 255.0, 255.0), mask)
+        mask.release(); linesF.release(); color.release()
+        return sf
+    }
+
+    /** Column (x in pixels) of a book's centre fold: the darkest smoothed column in the middle third. */
+    fun gutterX(b: Bitmap): Int {
+        if (!ready) return b.width / 2
+        return try {
+            val m = toMat(b)
+            val g = gray(m); m.release()
+            val col = Mat()
+            Core.reduce(g, col, 0, Core.REDUCE_AVG, org.opencv.core.CvType.CV_32F)
+            g.release()
+            val arr = FloatArray(col.cols()); col.get(0, 0, arr); col.release()
+            val win = maxOf(3, arr.size / 100)
+            val lo = (arr.size * 0.38).toInt(); val hi = (arr.size * 0.62).toInt()
+            var bestX = arr.size / 2; var bestV = Float.MAX_VALUE
+            for (x in lo..hi) {
+                var sum = 0f; var cnt = 0
+                for (k in x - win..x + win) if (k in arr.indices) { sum += arr[k]; cnt++ }
+                val v = sum / cnt
+                if (v < bestV) { bestV = v; bestX = x }
+            }
+            bestX
+        } catch (e: Throwable) {
+            b.width / 2
+        }
+    }
+
+    /** Smart erase: fills the given rectangles (pixels) from the surrounding paper. */
+    fun inpaint(b: Bitmap, rects: List<android.graphics.Rect>): Bitmap {
+        if (!ready || rects.isEmpty()) return b
+        val m = toMat(b)
+        val mask = Mat.zeros(m.rows(), m.cols(), org.opencv.core.CvType.CV_8UC1)
+        for (r in rects) Imgproc.rectangle(mask, Point(r.left.toDouble(), r.top.toDouble()), Point(r.right.toDouble(), r.bottom.toDouble()), Scalar(255.0), -1)
+        val out = Mat()
+        org.opencv.photo.Photo.inpaint(m, mask, out, 7.0, org.opencv.photo.Photo.INPAINT_TELEA)
+        val r = toBmp(out)
+        m.release(); mask.release(); out.release()
+        return r
     }
 
     private fun hullOf(c: MatOfPoint): MatOfPoint {

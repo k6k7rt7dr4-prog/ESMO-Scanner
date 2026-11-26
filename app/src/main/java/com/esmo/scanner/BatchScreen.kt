@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,6 +77,8 @@ fun BatchScreen(target: String?, a: Actions) {
     var auto by remember { mutableStateOf(false) }
     var countdown by remember { mutableIntStateOf(0) }
     var crop by remember { mutableStateOf(true) }
+    var bookSplit by remember { mutableStateOf(false) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var filter by remember { mutableStateOf(Prefs.lastFilter(ctx)) }
     var review by remember { mutableStateOf(false) }
     var reviewIdx by remember { mutableIntStateOf(0) }
@@ -178,6 +182,7 @@ fun BatchScreen(target: String?, a: Actions) {
         val list = shots.toList()
         val qs = quads.toList()
         val f = filter
+        val split = bookSplit
         Prefs.setLastFilter(ctx, f)
         scope.launch {
             try {
@@ -187,7 +192,18 @@ fun BatchScreen(target: String?, a: Actions) {
                         Busy.msg = ctx.getString(R.string.busy_processing, i + 1, list.size)
                         val orig = Img.decode(file, 3000) ?: return@forEachIndexed
                         val q = qs.getOrNull(i)?.takeIf { !it.contentEquals(Cv.FULL) }
-                        Store.addOriginal(doc, orig, PageSrc("", q, 0, f, f.defaultStrength))
+                        if (split) {
+                            // Book spread: crop, then cut at the fold into two pages (right page first for RTL books)
+                            val page = if (q != null) Cv.warpNorm(orig, q) else orig
+                            val gx = Cv.gutterX(page).coerceIn(1, page.width - 1)
+                            val left = android.graphics.Bitmap.createBitmap(page, 0, 0, gx, page.height)
+                            val right = android.graphics.Bitmap.createBitmap(page, gx, 0, page.width - gx, page.height)
+                            for (half in if (rtl) listOf(right, left) else listOf(left, right)) {
+                                Store.addOriginal(doc, half, PageSrc("", null, 0, f, f.defaultStrength))
+                            }
+                        } else {
+                            Store.addOriginal(doc, orig, PageSrc("", q, 0, f, f.defaultStrength))
+                        }
                     }
                     Store.save(doc)
                     tmpDir.deleteRecursively()
@@ -301,6 +317,7 @@ fun BatchScreen(target: String?, a: Actions) {
             CamToggle(if (flash) Icons.Filled.FlashOn else Icons.Filled.FlashOff, stringResource(R.string.flash), flash) { flash = !flash }
             CamToggle(Icons.Filled.Timer, stringResource(R.string.auto_capture), auto) { auto = !auto }
             CamToggle(Icons.Filled.Crop, stringResource(R.string.auto_crop), crop) { crop = !crop }
+            CamToggle(Icons.Filled.MenuBook, stringResource(R.string.two_pages), bookSplit) { bookSplit = !bookSplit }
         }
 
         Column(

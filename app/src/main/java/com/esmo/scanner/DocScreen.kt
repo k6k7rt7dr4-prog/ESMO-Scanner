@@ -25,6 +25,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,6 +47,7 @@ fun DocScreen(id: String, a: Actions) {
         return
     }
     var menu by remember { mutableStateOf(false) }
+    var reorder by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
 
     fun work(msg: String, block: suspend () -> Unit) {
@@ -104,6 +110,11 @@ fun DocScreen(id: String, a: Actions) {
                 navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) } },
                 title = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
+                    if (reorder) {
+                        TextButton(onClick = { reorder = false }) { Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text(stringResource(R.string.done)) }
+                        return@TopAppBar
+                    }
+                    IconButton(onClick = { reorder = true }, enabled = d.pages.size > 1) { Icon(Icons.Filled.SwapVert, stringResource(R.string.reorder)) }
                     IconButton(onClick = { dialog = "export" }) { Icon(Icons.Filled.PictureAsPdf, "PDF") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
@@ -152,6 +163,10 @@ fun DocScreen(id: String, a: Actions) {
             }
         },
     ) { pad ->
+        if (reorder) {
+            ReorderList(d, Modifier.padding(pad))
+            return@Scaffold
+        }
         LazyVerticalGrid(
             GridCells.Adaptive(150.dp),
             Modifier.padding(pad).fillMaxSize(),
@@ -323,6 +338,59 @@ fun DocScreen(id: String, a: Actions) {
                 },
                 confirmButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.close)) } },
             )
+        }
+    }
+}
+
+/** Long-press and drag a row to move the page; the new order is saved when the drag ends. */
+@Composable
+private fun ReorderList(d: Doc, modifier: Modifier) {
+    val list = remember(d.pages.joinToString()) { d.pages.toMutableStateList() }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragOff by remember { mutableFloatStateOf(0f) }
+    val itemH = with(LocalDensity.current) { 104.dp.toPx() }
+    Column(modifier.fillMaxSize()) {
+        Text(
+            stringResource(R.string.reorder_hint), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp, 8.dp),
+        )
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(list, key = { it }) { p ->
+                val dragging = dragKey == p
+                Row(
+                    Modifier.fillMaxWidth().height(104.dp)
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer { translationY = if (dragging) dragOff else 0f; shadowElevation = if (dragging) 16f else 0f }
+                        .background(if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+                        .pointerInput(p) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { dragKey = p; dragOff = 0f },
+                                onDrag = { ch, amt ->
+                                    ch.consume()
+                                    dragOff += amt.y
+                                    val i = list.indexOf(p)
+                                    if (dragOff > itemH / 2 && i < list.lastIndex) {
+                                        list.add(i + 1, list.removeAt(i)); dragOff -= itemH
+                                    } else if (dragOff < -itemH / 2 && i > 0) {
+                                        list.add(i - 1, list.removeAt(i)); dragOff += itemH
+                                    }
+                                },
+                                onDragEnd = {
+                                    dragKey = null; dragOff = 0f
+                                    d.pages.clear(); d.pages.addAll(list); Store.save(d)
+                                },
+                                onDragCancel = { dragKey = null; dragOff = 0f },
+                            )
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${list.indexOf(p) + 1}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(36.dp))
+                    Thumb(Store.file(d, p), 240, Modifier.size(64.dp, 88.dp).clip(RoundedCornerShape(6.dp)))
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Filled.DragHandle, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
