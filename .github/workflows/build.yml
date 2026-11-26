@@ -24,17 +24,21 @@ jobs:
           yes | "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager --licenses > /dev/null || true
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ESMO-Scanner.apk
+          ls app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk ESMO-Scanner.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk ESMO-Scanner-32bit.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: ESMO-Scanner-APK
-          path: ESMO-Scanner.apk
+          path: ESMO-Scanner*.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: ESMO-Scanner v1.0.${{ github.run_number }}
-          body: حمّل ملف ESMO-Scanner.apk وثبّته على موبايل أندرويد.
-          files: ESMO-Scanner.apk
+          body: "ESMO-Scanner.apk لمعظم الموبايلات (64-bit). ESMO-Scanner-32bit.apk للموبايلات القديمة فقط."
+          files: |
+            ESMO-Scanner.apk
+            ESMO-Scanner-32bit.apk
