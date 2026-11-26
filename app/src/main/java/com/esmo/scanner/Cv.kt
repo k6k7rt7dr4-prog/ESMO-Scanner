@@ -6,12 +6,14 @@ import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.Mat
+import org.opencv.core.MatOfInt
 import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -181,37 +183,130 @@ object Cv {
         return out
     }
 
-    /** Finds the paper's four corners (largest convex quadrilateral). Returns null if none found. */
-    fun detect(b: Bitmap): List<Point>? {
-        if (!ready) return null
-        val src = toMat(b)
-        val sc = 500.0 / max(src.cols(), src.rows())
-        val small = Mat()
-        Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA)
-        val g = gray(small)
-        Imgproc.GaussianBlur(g, g, Size(5.0, 5.0), 0.0)
-        val edges = Mat()
-        Imgproc.Canny(g, edges, 40.0, 140.0)
-        Imgproc.dilate(edges, edges, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
-        val contours = ArrayList<MatOfPoint>()
-        Imgproc.findContours(edges, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
-        val minArea = small.cols() * small.rows() * 0.2
-        var best: List<Point>? = null
-        var bestArea = 0.0
-        for (c in contours) {
-            val area = Imgproc.contourArea(c)
-            if (area < minArea || area <= bestArea) continue
-            val c2 = MatOfPoint2f(*c.toArray())
-            val ap = MatOfPoint2f()
-            Imgproc.approxPolyDP(c2, ap, 0.02 * Imgproc.arcLength(c2, true), true)
-            if (ap.total() == 4L && Imgproc.isContourConvex(MatOfPoint(*ap.toArray()))) {
-                best = ap.toArray().map { Point(it.x / sc, it.y / sc) }
-                bestArea = area
+    private fun hullOf(c: MatOfPoint): MatOfPoint {
+        val idx = MatOfInt()
+        Imgproc.convexHull(c, idx)
+        val pts = c.toArray()
+        val h = MatOfPoint(*idx.toArray().map { pts[it] }.toTypedArray())
+        idx.release()
+        return h
+    }
+
+    /** Fraction of the quad's perimeter that lies on detected edges (rejects "shortcut" shapes). */
+    private fun support(q: Array<Point>, edge: ByteArray, w: Int, h: Int): Double {
+        var tot = 0
+        var hit = 0
+        for (i in 0 until 4) {
+            val a = q[i]
+            val b = q[(i + 1) % 4]
+            val n = maxOf(8, (maxOf(abs(b.x - a.x), abs(b.y - a.y)) / 3).toInt())
+            for (k in 0 until n) {
+                val t = 0.05 + 0.9 * k / (n - 1)
+                val x = (a.x + (b.x - a.x) * t).toInt()
+                val y = (a.y + (b.y - a.y) * t).toInt()
+                tot++
+                if (x in 0 until w && y in 0 until h && edge[y * w + x].toInt() != 0) hit++
             }
         }
-        src.release(); small.release(); g.release(); edges.release()
-        return best
+        return if (tot == 0) 0.0 else hit.toDouble() / tot
     }
+
+    /**
+     * Finds the paper's four corners. Several edge maps (grey at 3 sensitivities + per-colour) are
+     * searched; every convex 4-sided candidate is scored by area x edge-support so the outline must
+     * follow real edges. Returns tl,tr,br,bl normalised 0..1, or null.
+     */
+    fun detect(b: Bitmap): FloatArray? {
+        if (!ready) return null
+        return try {
+            detectInner(b)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun detectInner(b: Bitmap): FloatArray? {
+        val src = toMat(b)
+        val sc = 640.0 / max(src.cols(), src.rows())
+        val small = Mat()
+        Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA)
+        src.release()
+        val w = small.cols()
+        val h = small.rows()
+        val minArea = w * h * 0.12
+        Imgproc.GaussianBlur(small, small, Size(5.0, 5.0), 0.0)
+        val g = gray(small)
+        val maps = ArrayList<Mat>()
+        for ((lo, hi) in listOf(20.0 to 60.0, 40.0 to 120.0, 75.0 to 200.0)) {
+            val e = Mat(); Imgproc.Canny(g, e, lo, hi); maps.add(e)
+        }
+        val ch = ArrayList<Mat>()
+        Core.split(small, ch)
+        val ce = Mat.zeros(h, w, org.opencv.core.CvType.CV_8UC1)
+        for (c in ch) {
+            val e = Mat(); Imgproc.Canny(c, e, 30.0, 100.0); Core.max(ce, e, ce); e.release(); c.release()
+        }
+        maps.add(ce)
+        val all = Mat.zeros(h, w, org.opencv.core.CvType.CV_8UC1)
+        for (m in maps) Core.max(all, m, all)
+        Imgproc.dilate(all, all, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+        val edgeBytes = ByteArray(w * h)
+        all.get(0, 0, edgeBytes)
+        all.release()
+
+        val k = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
+        val k3 = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0))
+        var best: Array<Point>? = null
+        var bestScore = -1.0
+        for (e in maps) {
+            Imgproc.morphologyEx(e, e, Imgproc.MORPH_CLOSE, k)
+            Imgproc.dilate(e, e, k3)
+            val contours = ArrayList<MatOfPoint>()
+            Imgproc.findContours(e, contours, Mat(), Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
+            for (c in contours) {
+                val hull = hullOf(c)
+                if (Imgproc.contourArea(hull) < minArea) { hull.release(); continue }
+                for (shape in listOf(c, hull)) {
+                    val c2 = MatOfPoint2f(*shape.toArray())
+                    val peri = Imgproc.arcLength(c2, true)
+                    for (eps in doubleArrayOf(0.01, 0.015, 0.02, 0.03, 0.04, 0.05)) {
+                        val ap = MatOfPoint2f()
+                        Imgproc.approxPolyDP(c2, ap, eps * peri, true)
+                        if (ap.total() == 4L) {
+                            val pts = ap.toArray()
+                            if (Imgproc.isContourConvex(MatOfPoint(*pts))) {
+                                val area = Imgproc.contourArea(ap)
+                                val m = 3
+                                val onBorder = pts.count { it.x <= m || it.y <= m || it.x >= w - 1 - m || it.y >= h - 1 - m }
+                                if (area >= minArea && onBorder < 3) {
+                                    val sp = support(pts, edgeBytes, w, h)
+                                    if (sp >= 0.75) {
+                                        val score = area * sp * sp * sp * sp
+                                        if (score > bestScore) { bestScore = score; best = pts }
+                                    }
+                                }
+                            }
+                            ap.release()
+                            break
+                        }
+                        ap.release()
+                    }
+                    c2.release()
+                }
+                hull.release()
+            }
+        }
+        maps.forEach { it.release() }
+        small.release(); g.release()
+        val p = best ?: return null
+        val o = order(p.toList())
+        return floatArrayOf(
+            (o[0].x / w).toFloat(), (o[0].y / h).toFloat(), (o[1].x / w).toFloat(), (o[1].y / h).toFloat(),
+            (o[2].x / w).toFloat(), (o[2].y / h).toFloat(), (o[3].x / w).toFloat(), (o[3].y / h).toFloat(),
+        ).map { it.coerceIn(0f, 1f) }.toFloatArray()
+    }
+
+    val FULL = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
 
     private fun order(p: List<Point>): List<Point> {
         val tl = p.minBy { it.x + it.y }
@@ -223,8 +318,10 @@ object Cv {
 
     private fun dist(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
 
-    fun warp(b: Bitmap, pts: List<Point>): Bitmap {
-        val o = order(pts)
+    /** Perspective-crops [b] to the quad (tl,tr,br,bl normalised 0..1, in the given order). */
+    fun warpNorm(b: Bitmap, q: FloatArray): Bitmap {
+        if (!ready || q.size != 8 || q.contentEquals(FULL)) return b
+        val o = (0 until 4).map { Point(q[2 * it] * b.width.toDouble(), q[2 * it + 1] * b.height.toDouble()) }
         val w = max(dist(o[0], o[1]), dist(o[3], o[2]))
         val h = max(dist(o[0], o[3]), dist(o[1], o[2]))
         if (w < 50 || h < 50) return b
@@ -233,7 +330,7 @@ object Cv {
         val m = Imgproc.getPerspectiveTransform(srcPts, dstPts)
         val src = toMat(b)
         val out = Mat()
-        Imgproc.warpPerspective(src, out, m, Size(w, h), Imgproc.INTER_LINEAR)
+        Imgproc.warpPerspective(src, out, m, Size(w, h), Imgproc.INTER_CUBIC)
         val r = toBmp(out)
         src.release(); out.release(); m.release()
         return r
@@ -241,7 +338,7 @@ object Cv {
 
     /** Detect + crop; returns the original if no page edges are found. */
     fun autoCrop(b: Bitmap): Bitmap = try {
-        detect(b)?.let { warp(b, it) } ?: b
+        detect(b)?.let { warpNorm(b, it) } ?: b
     } catch (e: Throwable) {
         b
     }

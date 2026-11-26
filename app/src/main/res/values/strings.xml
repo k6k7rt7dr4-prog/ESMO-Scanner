@@ -166,6 +166,15 @@ Tap “Scan” to capture your first one.</string>
     <string name="storage_stats">%1$d documents  •  %2$s MB</string>
     <string name="features_title">ESMO-Scanner features</string>
     <string name="version_line">ESMO-Scanner version %1$s</string>
+    <string name="busy_detect">Finding page edges… %1$d of %2$d</string>
+    <string name="review_n">Adjust crop %1$d / %2$d</string>
+    <string name="prev">Previous</string>
+    <string name="next">Next</string>
+    <string name="make_pdf">Make PDF</string>
+    <string name="crop">Crop</string>
+    <string name="crop_auto">Auto detect</string>
+    <string name="crop_full">Full image</string>
+    <string name="crop_not_found">Couldn\'t find the page edges — drag the corners</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>

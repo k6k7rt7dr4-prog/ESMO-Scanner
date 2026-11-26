@@ -165,6 +165,15 @@
     <string name="storage_stats">%1$d مستند  •  %2$s ميجابايت</string>
     <string name="features_title">مزايا ESMO-Scanner</string>
     <string name="version_line">ESMO-Scanner الإصدار %1$s</string>
+    <string name="busy_detect">جاري تحديد حواف الصفحات… %1$d من %2$d</string>
+    <string name="review_n">ضبط القص %1$d / %2$d</string>
+    <string name="prev">السابق</string>
+    <string name="next">التالي</string>
+    <string name="make_pdf">إنشاء PDF</string>
+    <string name="crop">قص</string>
+    <string name="crop_auto">تحديد تلقائي</string>
+    <string name="crop_full">الصورة كاملة</string>
+    <string name="crop_not_found">لم يتم العثور على حواف الصفحة — اسحب الأركان بيدك</string>
     <string-array name="features">
         <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
         <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>

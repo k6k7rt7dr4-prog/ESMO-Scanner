@@ -7,6 +7,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -47,8 +49,23 @@ fun EditScreen(id: String, page: String, a: Actions) {
     val strength = strengths[filter] ?: filter.defaultStrength
     var rot by remember { mutableIntStateOf(0) }
     var allPages by remember { mutableStateOf(false) }
+    var src by remember { mutableStateOf<PageSrc?>(null) }
+    // The untouched original, perspective-cropped but not rotated or filtered.
+    var base by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val s = Store.ensureSrc(d, page)
+            Store.save(d, false)
+            var b = Img.decode(Store.file(d, s.orig), 1400)
+            if (b != null && s.quad != null) b = Cv.warpNorm(b, s.quad)
+            filter = s.filter
+            if (s.filter != Filter.ORIGINAL) strengths[s.filter] = s.strength
+            rot = s.rot
+            src = s
+            base = b
+        }
+    }
 
-    val base by produceState<Bitmap?>(null, page) { value = withContext(Dispatchers.IO) { Img.decode(file, 1400) } }
     // Small copy of the page rendered with every filter, for the filter strip.
     val thumbs by produceState<Map<Filter, ImageBitmap>>(emptyMap(), base) {
         val b = base ?: return@produceState
@@ -70,21 +87,23 @@ fun EditScreen(id: String, page: String, a: Actions) {
             x.asImageBitmap()
         }
     }
+    val changed = src?.let { it.filter != filter || (filter != Filter.ORIGINAL && it.strength != strength) || it.rot != rot } ?: false
 
     fun save() {
+        val s0 = src ?: return
         val f = filter
-        val s = strength
+        val st = strength
         val r = rot
-        val targets = if (allPages) d.pages.toList() else listOf(page)
+        val others = if (allPages) d.pages.filter { it != page } else emptyList()
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    targets.forEachIndexed { i, p ->
-                        Busy.msg = ctx.getString(R.string.busy_processing, i + 1, targets.size)
-                        val full = Img.decode(Store.file(d, p), 3000) ?: return@forEachIndexed
-                        var x = Cv.apply(full, f, s)
-                        if (r % 360 != 0) x = Img.rotate(x, r.toFloat())
-                        Store.replacePage(d, p, x)
+                    Busy.msg = ctx.getString(R.string.busy_processing, 1, others.size + 1)
+                    Store.reRender(d, page, s0.copy(rot = r, filter = f, strength = st))
+                    others.forEachIndexed { i, p ->
+                        Busy.msg = ctx.getString(R.string.busy_processing, i + 2, others.size + 1)
+                        val s = Store.ensureSrc(d, p)
+                        Store.reRender(d, p, s.copy(filter = f, strength = st))
                     }
                 }
                 a.back()
@@ -116,7 +135,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) } },
                 title = { Text(stringResource(R.string.edit_page_n, idx + 1)) },
                 actions = {
-                    TextButton(onClick = { save() }, enabled = filter != Filter.ORIGINAL || rot % 360 != 0) {
+                    TextButton(onClick = { save() }, enabled = changed || allPages) {
                         Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text(stringResource(R.string.save))
                     }
                 },
@@ -129,7 +148,8 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 if (p != null) Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 else CircularProgressIndicator()
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                ToolBtn(Icons.Filled.Crop, stringResource(R.string.crop)) { a.back(); a.go(Scr.Crop(d.id, page)) }
                 ToolBtn(Icons.Filled.RotateLeft, stringResource(R.string.rotate_left)) { rot -= 90 }
                 ToolBtn(Icons.Filled.RotateRight, stringResource(R.string.rotate_right)) { rot += 90 }
                 ToolBtn(Icons.Filled.TextFields, stringResource(R.string.page_text)) { ocrPage() }

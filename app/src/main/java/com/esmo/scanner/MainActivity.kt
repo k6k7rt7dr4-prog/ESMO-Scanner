@@ -79,6 +79,7 @@ sealed interface Scr {
     data class Batch(val target: String? = null) : Scr
     data class DocS(val id: String) : Scr
     data class Edit(val id: String, val page: String) : Scr
+    data class Crop(val id: String, val page: String) : Scr
     data class TextS(val id: String, val initial: String? = null) : Scr
     data class Sign(val id: String) : Scr
 }
@@ -101,6 +102,9 @@ fun nowStamp(): String = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(
 object Prefs {
     fun lock(c: Context) = c.getSharedPreferences("esmo", 0).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = c.getSharedPreferences("esmo", 0).edit().putBoolean("lock", v).apply()
+    fun lastFilter(c: Context): Filter =
+        runCatching { Filter.valueOf(c.getSharedPreferences("esmo", 0).getString("filter", "ORIGINAL")!!) }.getOrDefault(Filter.ORIGINAL)
+    fun setLastFilter(c: Context, f: Filter) = c.getSharedPreferences("esmo", 0).edit().putString("filter", f.name).apply()
 }
 
 val AUTH = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -138,18 +142,32 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
+/** Brand colours: black and red (matches the ESMO icon). */
 @Composable
 fun EsmoTheme(content: @Composable () -> Unit) {
     val scheme = if (isSystemInDarkTheme()) {
         darkColorScheme(
-            primary = Color(0xFF5FD4A6), onPrimary = Color(0xFF00382A),
-            primaryContainer = Color(0xFF0B513C), secondary = Color(0xFFFFB86B),
+            primary = Color(0xFFFF4D57), onPrimary = Color(0xFF2A0004),
+            primaryContainer = Color(0xFF4A0A10), onPrimaryContainer = Color(0xFFFFDAD8),
+            secondary = Color(0xFFFF8A80), onSecondary = Color(0xFF2A0004),
+            background = Color(0xFF000000), onBackground = Color(0xFFEDEDED),
+            surface = Color(0xFF0B0B0B), onSurface = Color(0xFFEDEDED),
+            surfaceVariant = Color(0xFF1E1E1E), onSurfaceVariant = Color(0xFFC4C4C4),
+            surfaceContainer = Color(0xFF141414), surfaceContainerHigh = Color(0xFF1C1C1C),
+            surfaceContainerHighest = Color(0xFF252525), surfaceContainerLow = Color(0xFF101010),
+            outline = Color(0xFF5A5A5A), outlineVariant = Color(0xFF2E2E2E),
         )
     } else {
         lightColorScheme(
-            primary = Color(0xFF0B6E4F), onPrimary = Color.White,
-            primaryContainer = Color(0xFFCDEFE0), onPrimaryContainer = Color(0xFF002117),
-            secondary = Color(0xFFC9641A),
+            primary = Color(0xFFD7141F), onPrimary = Color.White,
+            primaryContainer = Color(0xFFFFE1E1), onPrimaryContainer = Color(0xFF3B0004),
+            secondary = Color(0xFF111111), onSecondary = Color.White,
+            background = Color(0xFFFAFAFA), onBackground = Color(0xFF111111),
+            surface = Color(0xFFFFFFFF), onSurface = Color(0xFF111111),
+            surfaceVariant = Color(0xFFEEEEEE), onSurfaceVariant = Color(0xFF4A4A4A),
+            surfaceContainer = Color(0xFFF3F3F3), surfaceContainerHigh = Color(0xFFEDEDED),
+            surfaceContainerHighest = Color(0xFFE6E6E6), surfaceContainerLow = Color(0xFFF7F7F7),
+            outline = Color(0xFF8A8A8A), outlineVariant = Color(0xFFD6D6D6),
         )
     }
     MaterialTheme(colorScheme = scheme, content = content)
@@ -299,6 +317,7 @@ fun MainApp(act: FragmentActivity) {
             is Scr.Batch -> BatchScreen(cur.target, actions)
             is Scr.DocS -> DocScreen(cur.id, actions)
             is Scr.Edit -> EditScreen(cur.id, cur.page, actions)
+            is Scr.Crop -> CropScreen(cur.id, cur.page, actions)
             is Scr.TextS -> TextScreen(cur.id, cur.initial, actions)
             is Scr.Sign -> SignScreen(cur.id, actions)
         }

@@ -12,6 +12,19 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/**
+ * How a page was produced from its untouched original photo. Edits are non-destructive:
+ * the visible page is always re-rendered from [orig] with crop quad, rotation and filter.
+ * quad = 8 floats (tl, tr, br, bl as x,y pairs) normalised 0..1 to the original image.
+ */
+data class PageSrc(
+    val orig: String,
+    val quad: FloatArray? = null,
+    val rot: Int = 0,
+    val filter: Filter = Filter.ORIGINAL,
+    val strength: Float = 0f,
+)
+
 class Doc(
     val id: String,
     var name: String,
@@ -21,6 +34,8 @@ class Doc(
     val pages: MutableList<String>,
     var ocr: String,
     var fav: Boolean,
+    val src: MutableMap<String, PageSrc> = mutableMapOf(),
+    var locked: Boolean = false,
 )
 
 /** Global "working..." message shown as a progress dialog. */
@@ -28,7 +43,7 @@ object Busy {
     var msg by mutableStateOf<String?>(null)
 }
 
-/** Documents live in filesDir/docs/<id>/ with page JPEGs and a meta.json. */
+/** Documents live in filesDir/docs/<id>/ with page JPEGs, original photos (o_*.jpg) and meta.json. */
 object Store {
     lateinit var root: File
     var rev by mutableIntStateOf(0)
@@ -49,9 +64,24 @@ object Store {
     fun load(id: String): Doc? = try {
         val j = JSONObject(File(dir(id), "meta.json").readText())
         val arr = j.optJSONArray("pages") ?: JSONArray()
+        val src = mutableMapOf<String, PageSrc>()
+        j.optJSONObject("src")?.let { so ->
+            so.keys().forEach { k ->
+                val o = so.getJSONObject(k)
+                val qa = o.optJSONArray("quad")
+                src[k] = PageSrc(
+                    o.getString("orig"),
+                    qa?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } },
+                    o.optInt("rot"),
+                    runCatching { Filter.valueOf(o.optString("filter", "ORIGINAL")) }.getOrDefault(Filter.ORIGINAL),
+                    o.optDouble("str", 0.0).toFloat(),
+                )
+            }
+        }
         Doc(
             id, j.optString("name"), j.optString("folder"), j.optLong("created"), j.optLong("updated"),
             MutableList(arr.length()) { arr.getString(it) }, j.optString("ocr"), j.optBoolean("fav"),
+            src, j.optBoolean("locked"),
         )
     } catch (e: Exception) {
         null
@@ -60,10 +90,17 @@ object Store {
     @Synchronized
     fun save(d: Doc, touch: Boolean = true) {
         if (touch) d.updated = System.currentTimeMillis()
+        val so = JSONObject()
+        d.src.filterKeys { it in d.pages }.forEach { (k, s) ->
+            val o = JSONObject().put("orig", s.orig).put("rot", s.rot).put("filter", s.filter.name).put("str", s.strength.toDouble())
+            s.quad?.let { q -> o.put("quad", JSONArray(q.map { it.toDouble() })) }
+            so.put(k, o)
+        }
         val j = JSONObject()
             .put("name", d.name).put("folder", d.folder)
             .put("created", d.created).put("updated", d.updated)
             .put("pages", JSONArray(d.pages)).put("ocr", d.ocr).put("fav", d.fav)
+            .put("src", so).put("locked", d.locked)
         dir(d.id).mkdirs()
         File(dir(d.id), "meta.json").writeText(j.toString())
         rev++
@@ -76,8 +113,9 @@ object Store {
         return d
     }
 
-    private fun newName() = "p_${System.currentTimeMillis()}_${(10000..99999).random()}.jpg"
+    private fun newName(prefix: String = "p_") = "$prefix${System.currentTimeMillis()}_${(10000..99999).random()}.jpg"
 
+    /** Adds a finished page without an original (it becomes its own original on first edit). */
     fun addBitmap(d: Doc, b: Bitmap, at: Int = -1): String {
         val n = newName()
         Img.saveJpeg(b, file(d, n))
@@ -86,29 +124,89 @@ object Store {
     }
 
     fun addUri(c: Context, d: Doc, u: Uri) {
-        Img.loadUri(c, u)?.let { addBitmap(d, it) }
+        Img.loadUri(c, u)?.let { addOriginal(d, it, PageSrc("")) }
     }
 
-    fun replacePage(d: Doc, old: String, b: Bitmap) {
-        val i = d.pages.indexOf(old)
-        if (i < 0) return
+    /** Renders a page from its original with crop, rotation and filter. */
+    fun render(orig: File, s: PageSrc, maxDim: Int = 3000): Bitmap? {
+        var b = Img.decode(orig, maxDim) ?: return null
+        s.quad?.let { q -> b = Cv.warpNorm(b, q) }
+        if (s.rot % 360 != 0) b = Img.rotate(b, s.rot.toFloat())
+        return Cv.apply(b, s.filter, s.strength)
+    }
+
+    /** Stores the untouched photo and adds the rendered page. */
+    fun addOriginal(d: Doc, orig: Bitmap, s: PageSrc, at: Int = -1): String {
+        val on = newName("o_")
+        Img.saveJpeg(orig, file(d, on), 95)
+        val ps = s.copy(orig = on)
+        val out = render(file(d, on), ps) ?: orig
+        val n = addBitmap(d, out, at)
+        d.src[n] = ps
+        return n
+    }
+
+    /** Returns the page's source, creating an original from the current page if it has none yet. */
+    fun ensureSrc(d: Doc, p: String): PageSrc {
+        d.src[p]?.let { if (file(d, it.orig).exists()) return it }
+        val on = newName("o_")
+        file(d, p).copyTo(file(d, on), true)
+        return PageSrc(on).also { d.src[p] = it }
+    }
+
+    /** Re-renders a page from its original with new settings. Returns the new page name. */
+    fun reRender(d: Doc, p: String, s: PageSrc): String? {
+        val i = d.pages.indexOf(p)
+        if (i < 0) return null
+        val out = render(file(d, s.orig), s) ?: return null
         val n = newName()
-        Img.saveJpeg(b, file(d, n))
+        Img.saveJpeg(out, file(d, n))
         d.pages[i] = n
+        d.src.remove(p)
+        d.src[n] = s
+        file(d, p).delete()
+        save(d)
+        return n
+    }
+
+    /**
+     * Replaces a page with a new image that becomes its new original (used after signing / annotating /
+     * combining). Old original is deleted.
+     */
+    fun replacePage(d: Doc, old: String, b: Bitmap): String? {
+        val i = d.pages.indexOf(old)
+        if (i < 0) return null
+        val n = newName()
+        val on = newName("o_")
+        Img.saveJpeg(b, file(d, n))
+        file(d, n).copyTo(file(d, on), true)
+        d.pages[i] = n
+        d.src.remove(old)?.let { file(d, it.orig).delete() }
+        d.src[n] = PageSrc(on)
         file(d, old).delete()
         save(d)
+        return n
     }
 
     fun removePage(d: Doc, p: String) {
         d.pages.remove(p)
         file(d, p).delete()
+        d.src.remove(p)?.let { file(d, it.orig).delete() }
         save(d)
     }
 
-    fun copyPage(from: Doc, p: String, to: Doc) {
+    fun copyPage(from: Doc, p: String, to: Doc, at: Int = -1) {
         val n = newName()
         file(from, p).copyTo(file(to, n), true)
-        to.pages.add(n)
+        if (at in 0..to.pages.size) to.pages.add(at, n) else to.pages.add(n)
+        from.src[p]?.let { s ->
+            val of = file(from, s.orig)
+            if (of.exists()) {
+                val on = newName("o_")
+                of.copyTo(file(to, on), true)
+                to.src[n] = s.copy(orig = on)
+            }
+        }
     }
 
     fun delete(d: Doc) {

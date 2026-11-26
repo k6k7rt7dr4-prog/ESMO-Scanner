@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,10 @@ fun BatchScreen(target: String?, a: Actions) {
     var auto by remember { mutableStateOf(false) }
     var countdown by remember { mutableIntStateOf(0) }
     var crop by remember { mutableStateOf(true) }
-    var filter by remember { mutableStateOf(Filter.MAGIC) }
+    var filter by remember { mutableStateOf(Prefs.lastFilter(ctx)) }
+    var review by remember { mutableStateOf(false) }
+    var reviewIdx by remember { mutableIntStateOf(0) }
+    val quads = remember { mutableStateListOf<FloatArray>() }
     var busyShot by remember { mutableStateOf(false) }
     var blink by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
@@ -87,9 +91,9 @@ fun BatchScreen(target: String?, a: Actions) {
 
     LaunchedEffect(flash) { capture.flashMode = if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF }
 
-    DisposableEffect(granted) {
+    DisposableEffect(granted, review) {
         var provider: ProcessCameraProvider? = null
-        if (granted) {
+        if (granted && !review) {
             val fut = ProcessCameraProvider.getInstance(ctx)
             fut.addListener({
                 try {
@@ -145,22 +149,45 @@ fun BatchScreen(target: String?, a: Actions) {
         countdown = 0
     }
 
-    fun finish() {
+    /** Step 1 of finishing: detect page edges on every shot, then open the crop review. */
+    fun startReview() {
         auto = false
+        if (shots.isEmpty()) { a.back(); return }
         val list = shots.toList()
-        if (list.isEmpty()) { a.back(); return }
+        val detectEdges = crop
+        scope.launch {
+            try {
+                val qs = withContext(Dispatchers.Default) {
+                    list.mapIndexed { i, f ->
+                        Busy.msg = ctx.getString(R.string.busy_detect, i + 1, list.size)
+                        if (!detectEdges) Cv.FULL
+                        else Img.decode(f, 1200)?.let { Cv.detect(it) } ?: Cv.FULL
+                    }
+                }
+                quads.clear(); quads.addAll(qs)
+                reviewIdx = 0
+                review = true
+            } finally {
+                Busy.msg = null
+            }
+        }
+    }
+
+    /** Step 2: build the document from the originals with the reviewed crops and the chosen filter. */
+    fun finish() {
+        val list = shots.toList()
+        val qs = quads.toList()
         val f = filter
-        val doCrop = crop
+        Prefs.setLastFilter(ctx, f)
         scope.launch {
             try {
                 val d = withContext(Dispatchers.IO) {
                     val doc = target?.let { Store.load(it) } ?: Store.create(ctx.getString(R.string.name_doc, nowStamp()))
                     list.forEachIndexed { i, file ->
                         Busy.msg = ctx.getString(R.string.busy_processing, i + 1, list.size)
-                        var b = Img.decode(file, 3000) ?: return@forEachIndexed
-                        if (doCrop) b = Cv.autoCrop(b)
-                        b = Cv.apply(b, f, f.defaultStrength)
-                        Store.addBitmap(doc, b)
+                        val orig = Img.decode(file, 3000) ?: return@forEachIndexed
+                        val q = qs.getOrNull(i)?.takeIf { !it.contentEquals(Cv.FULL) }
+                        Store.addOriginal(doc, orig, PageSrc("", q, 0, f, f.defaultStrength))
                     }
                     Store.save(doc)
                     tmpDir.deleteRecursively()
@@ -180,6 +207,69 @@ fun BatchScreen(target: String?, a: Actions) {
                 Busy.msg = null
             }
         }
+    }
+
+    if (review && shots.isNotEmpty()) {
+        BackHandler { review = false }
+        val i = reviewIdx.coerceIn(0, shots.lastIndex)
+        val shot = shots[i]
+        val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, shot) {
+            value = withContext(Dispatchers.IO) { Img.decode(shot, 1600)?.asImageBitmap() }
+        }
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    navigationIcon = { IconButton(onClick = { review = false }) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) } },
+                    title = { Text(stringResource(R.string.review_n, i + 1, shots.size)) },
+                    actions = {
+                        IconButton(onClick = {
+                            shots.removeAt(i); quads.removeAt(i)
+                            if (shots.isEmpty()) review = false else reviewIdx = i.coerceAtMost(shots.lastIndex)
+                        }) { Icon(Icons.Filled.Delete, stringResource(R.string.delete_page)) }
+                    },
+                )
+            },
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val ib = img
+                    if (ib == null || i >= quads.size) CircularProgressIndicator()
+                    else CropEditor(ib, quads[i], { quads[i] = it }, Modifier.fillMaxSize())
+                }
+                CropTools(
+                    onAuto = {
+                        scope.launch {
+                            val q = withContext(Dispatchers.Default) { Img.decode(shot, 1200)?.let { Cv.detect(it) } }
+                            if (q == null) toast(ctx, ctx.getString(R.string.crop_not_found)) else quads[i] = q
+                        }
+                    },
+                    onFull = { quads[i] = Cv.FULL },
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(BATCH_FILTERS) { f -> FilterChip(filter == f, { filter = f }, label = { Text(stringResource(f.label)) }) }
+                }
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = { reviewIdx = i - 1 }, enabled = i > 0) { Text(stringResource(R.string.prev)) }
+                    Spacer(Modifier.weight(1f))
+                    if (i < shots.lastIndex) {
+                        Button(onClick = { reviewIdx = i + 1 }) { Text(stringResource(R.string.next)) }
+                    } else {
+                        Button(onClick = { finish() }) {
+                            Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp))
+                            Text(stringResource(if (target != null) R.string.add_pages else R.string.make_pdf))
+                        }
+                    }
+                }
+            }
+        }
+        ready?.let { (d, pdf) -> PdfReadyDialog(d, pdf, a) { ready = null } }
+        return
     }
 
     BackHandler(enabled = shots.isNotEmpty()) { confirmExit = true }
@@ -257,7 +347,7 @@ fun BatchScreen(target: String?, a: Actions) {
                         .clickable(enabled = granted) { shoot() },
                 )
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    Button(onClick = { finish() }, enabled = shots.isNotEmpty() && !busyShot) {
+                    Button(onClick = { startReview() }, enabled = shots.isNotEmpty() && !busyShot) {
                         Icon(Icons.Filled.Check, null)
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.done_n, shots.size))
@@ -277,28 +367,33 @@ fun BatchScreen(target: String?, a: Actions) {
         dismissButton = { TextButton(onClick = { confirmExit = false }) { Text(stringResource(R.string.keep_scanning)) } },
     )
 
-    ready?.let { (d, pdf) ->
-        AlertDialog(
-            onDismissRequest = {},
-            icon = { Icon(Icons.Filled.PictureAsPdf, null) },
-            title = { Text(stringResource(R.string.pdf_ready)) },
-            text = { Text(stringResource(R.string.pdf_ready_msg, d.pages.size, pdf.name)) },
-            confirmButton = {
-                TextButton(onClick = { Share.files(ctx, listOf(pdf), "application/pdf") }) { Text(stringResource(R.string.share)) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) { Share.saveToMedia(ctx, pdf, pdf.name, "application/pdf", false) }
-                            toast(ctx, ctx.getString(if (ok) R.string.saved_downloads else R.string.save_failed))
-                        }
-                    }) { Text(stringResource(R.string.save)) }
-                    TextButton(onClick = { ready = null; a.back(); a.go(Scr.DocS(d.id)) }) { Text(stringResource(R.string.open)) }
-                }
-            },
-        )
-    }
+    ready?.let { (d, pdf) -> PdfReadyDialog(d, pdf, a) { ready = null } }
+}
+
+@Composable
+private fun PdfReadyDialog(d: Doc, pdf: File, a: Actions, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = {},
+        icon = { Icon(Icons.Filled.PictureAsPdf, null) },
+        title = { Text(stringResource(R.string.pdf_ready)) },
+        text = { Text(stringResource(R.string.pdf_ready_msg, d.pages.size, pdf.name)) },
+        confirmButton = {
+            TextButton(onClick = { Share.files(ctx, listOf(pdf), "application/pdf") }) { Text(stringResource(R.string.share)) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Share.saveToMedia(ctx, pdf, pdf.name, "application/pdf", false) }
+                        toast(ctx, ctx.getString(if (ok) R.string.saved_downloads else R.string.save_failed))
+                    }
+                }) { Text(stringResource(R.string.save)) }
+                TextButton(onClick = { onDone(); a.back(); a.go(Scr.DocS(d.id)) }) { Text(stringResource(R.string.open)) }
+            }
+        },
+    )
 }
 
 @Composable
