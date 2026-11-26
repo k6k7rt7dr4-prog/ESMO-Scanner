@@ -1,23 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Original ESMO-Scanner mark: a page with a folded corner and a scan line -->
+<!-- ESMO icon: red viewfinder brackets with E S / M O in an equal 2x2 grid -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M38,30h24l10,10v38a2,2 0,0 1,-2 2H38a2,2 0,0 1,-2 -2V32a2,2 0,0 1,2 -2z" />
+        android:strokeColor="#E3262F"
+        android:strokeWidth="3"
+        android:strokeLineCap="square"
+        android:pathData="M32,43V32H43M76,43V32H65M32,65V76H43M76,65V76H65" />
     <path
-        android:fillColor="#CDEFE0"
-        android:pathData="M62,30v10h10z" />
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:pathData="M49.4,39H40.2V51H49.4M40.2,45H47.6" />
     <path
-        android:fillColor="#0B6E4F"
-        android:pathData="M42,46h22v3H42zM42,54h26v3H42zM42,62h18v3H42z" />
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="square"
+        android:pathData="M67.8,39H58.6V45H67.8V51H58.6" />
     <path
-        android:fillColor="#FFB86B"
-        android:pathData="M30,69h48v4H30z" />
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:pathData="M40.2,69V57L44.8,63.5L49.4,57V69" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M28,26h8v3h-5v5h-3zM80,26h-8v3h5v5h3zM28,84h8v-3h-5v-5h-3zM80,84h-8v-3h5v-5h3z" />
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:pathData="M61.6,57H64.8A3,3 0,0 1,67.8 60V66A3,3 0,0 1,64.8 69H61.6A3,3 0,0 1,58.6 66V60A3,3 0,0 1,61.6 57Z" />
 </vector>

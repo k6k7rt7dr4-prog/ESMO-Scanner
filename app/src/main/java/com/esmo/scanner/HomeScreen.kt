@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,12 +82,13 @@ fun HomeScreen(a: Actions) {
     }
 
     val tools = listOf(
-        Tool(Icons.Filled.DocumentScanner, "مسح مستند") { a.scan(null, ScanMode.NORMAL) },
-        Tool(Icons.Filled.Badge, "بطاقة هوية") { a.scan(null, ScanMode.ID) },
-        Tool(Icons.Filled.TextFields, "صورة إلى نص") { a.scan(null, ScanMode.OCR) },
-        Tool(Icons.Filled.Collections, "استيراد صور") { a.pickImages(null) },
-        Tool(Icons.Filled.PictureAsPdf, "استيراد PDF") { a.pickPdf() },
-        Tool(Icons.Filled.QrCodeScanner, "قارئ QR") { a.qr() },
+        Tool(Icons.Filled.AutoStories, stringResource(R.string.t_book)) { a.go(Scr.Batch()) },
+        Tool(Icons.Filled.DocumentScanner, stringResource(R.string.t_smart)) { a.scan(null, ScanMode.NORMAL) },
+        Tool(Icons.Filled.Badge, stringResource(R.string.t_id)) { a.scan(null, ScanMode.ID) },
+        Tool(Icons.Filled.TextFields, stringResource(R.string.t_ocr)) { a.scan(null, ScanMode.OCR) },
+        Tool(Icons.Filled.Collections, stringResource(R.string.t_images)) { a.pickImages(null) },
+        Tool(Icons.Filled.PictureAsPdf, stringResource(R.string.t_pdf)) { a.pickPdf() },
+        Tool(Icons.Filled.QrCodeScanner, stringResource(R.string.t_qr)) { a.qr() },
     )
 
     Scaffold(
@@ -95,15 +97,15 @@ fun HomeScreen(a: Actions) {
                 title = { Text("ESMO-Scanner", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = a.qr) { Icon(Icons.Filled.QrCodeScanner, "QR") }
-                    IconButton(onClick = { a.go(Scr.Settings) }) { Icon(Icons.Filled.Settings, "الإعدادات") }
+                    IconButton(onClick = { a.go(Scr.Settings) }) { Icon(Icons.Filled.Settings, stringResource(R.string.settings)) }
                 },
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { a.scan(null, ScanMode.NORMAL) },
+                onClick = { a.go(Scr.Batch()) },
                 icon = { Icon(Icons.Filled.CameraAlt, null) },
-                text = { Text("مسح") },
+                text = { Text(stringResource(R.string.scan)) },
             )
         },
     ) { pad ->
@@ -112,9 +114,9 @@ fun HomeScreen(a: Actions) {
                 OutlinedTextField(
                     q, { q = it },
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text("ابحث في الأسماء وداخل النصوص") },
+                    placeholder = { Text(stringResource(R.string.search_hint)) },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "مسح") } },
+                    trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, stringResource(R.string.clear)) } },
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
                 )
@@ -122,9 +124,10 @@ fun HomeScreen(a: Actions) {
             item {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Column(Modifier.padding(vertical = 4.dp)) {
-                        tools.chunked(3).forEach { row ->
+                        tools.chunked(4).forEach { row ->
                             Row(Modifier.fillMaxWidth()) {
                                 row.forEach { t -> ToolBtn(t.icon, t.label, Modifier.weight(1f), t.onClick) }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
@@ -135,10 +138,10 @@ fun HomeScreen(a: Actions) {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    item { FilterChip(folder == "__all", { folder = "__all" }, label = { Text("الكل (${docs.size})") }) }
+                    item { FilterChip(folder == "__all", { folder = "__all" }, label = { Text(stringResource(R.string.all_n, docs.size)) }) }
                     item {
                         FilterChip(
-                            folder == "__fav", { folder = "__fav" }, label = { Text("المفضلة") },
+                            folder == "__fav", { folder = "__fav" }, label = { Text(stringResource(R.string.favorites)) },
                             leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(18.dp)) },
                         )
                     }
@@ -158,8 +161,8 @@ fun HomeScreen(a: Actions) {
                     Icon(Icons.Filled.DocumentScanner, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        if (docs.isEmpty()) "لا توجد مستندات بعد.\nاضغط «مسح» لتصوير أول مستند."
-                        else "لا توجد نتائج.",
+                        if (docs.isEmpty()) stringResource(R.string.empty_docs)
+                        else stringResource(R.string.no_results),
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -182,18 +185,18 @@ fun DocRow(d: Doc, onClick: () -> Unit, onFav: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(d.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${d.pages.size} صفحة  •  ${fmtDate(d.updated)}",
+                    stringResource(R.string.pages_date, d.pages.size, fmtDate(d.updated)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (d.folder.isNotBlank()) Text("📁 ${d.folder}", style = MaterialTheme.typography.labelSmall)
+                if (d.folder.isNotBlank()) Text(d.folder, style = MaterialTheme.typography.labelSmall)
                 if (d.ocr.isNotBlank()) Text(
-                    "يحتوي نصًا قابلاً للبحث", style = MaterialTheme.typography.labelSmall,
+                    stringResource(R.string.has_text), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
             IconButton(onClick = onFav) {
                 Icon(
-                    if (d.fav) Icons.Filled.Star else Icons.Filled.StarBorder, "مفضلة",
+                    if (d.fav) Icons.Filled.Star else Icons.Filled.StarBorder, stringResource(R.string.favorite),
                     tint = if (d.fav) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
                 )
             }

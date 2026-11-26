@@ -23,10 +23,10 @@ import java.io.FileOutputStream
 import kotlin.math.min
 
 object Pdf {
-    enum class Q(val label: String, val max: Int) {
-        LOW("حجم صغير", 1100),
-        MID("متوسط", 1800),
-        HIGH("جودة عالية", 2800),
+    enum class Q(@androidx.annotation.StringRes val label: Int, val max: Int) {
+        LOW(R.string.q_low, 1100),
+        MID(R.string.q_mid, 1800),
+        HIGH(R.string.q_high, 2800),
     }
 
     fun safe(n: String) = n.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "ESMO" }
@@ -73,8 +73,8 @@ object Pdf {
 
     /** PDF → images: every page becomes an editable scanned page. */
     fun import(c: Context, u: Uri): Doc {
-        val pfd = c.contentResolver.openFileDescriptor(u, "r") ?: throw Exception("تعذر فتح الملف")
-        val name = displayName(c, u)?.removeSuffix(".pdf")?.removeSuffix(".PDF") ?: "PDF مستورد"
+        val pfd = c.contentResolver.openFileDescriptor(u, "r") ?: throw Exception(c.getString(R.string.err_open_file))
+        val name = displayName(c, u)?.removeSuffix(".pdf")?.removeSuffix(".PDF") ?: c.getString(R.string.imported_pdf)
         val d = Store.create(name)
         pfd.use { fd ->
             val r = PdfRenderer(fd)

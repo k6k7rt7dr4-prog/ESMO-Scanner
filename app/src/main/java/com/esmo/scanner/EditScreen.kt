@@ -3,20 +3,29 @@
 package com.esmo.scanner
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,30 +43,53 @@ fun EditScreen(id: String, page: String, a: Actions) {
     val file = Store.file(d, page)
     val idx = d.pages.indexOf(page)
     var filter by remember { mutableStateOf(Filter.ORIGINAL) }
+    val strengths = remember { mutableStateMapOf<Filter, Float>() }
+    val strength = strengths[filter] ?: filter.defaultStrength
     var rot by remember { mutableIntStateOf(0) }
+    var allPages by remember { mutableStateOf(false) }
+
     val base by produceState<Bitmap?>(null, page) { value = withContext(Dispatchers.IO) { Img.decode(file, 1400) } }
-    val preview by produceState<ImageBitmap?>(null, base, filter, rot) {
+    // Small copy of the page rendered with every filter, for the filter strip.
+    val thumbs by produceState<Map<Filter, ImageBitmap>>(emptyMap(), base) {
+        val b = base ?: return@produceState
+        val small = withContext(Dispatchers.Default) {
+            val sc = 220f / maxOf(b.width, b.height)
+            Bitmap.createScaledBitmap(b, (b.width * sc).toInt().coerceAtLeast(1), (b.height * sc).toInt().coerceAtLeast(1), true)
+        }
+        val m = mutableMapOf<Filter, ImageBitmap>()
+        for (f in Filter.entries) {
+            m[f] = withContext(Dispatchers.Default) { Cv.apply(small, f, f.defaultStrength).asImageBitmap() }
+            value = m.toMap()
+        }
+    }
+    val preview by produceState<ImageBitmap?>(null, base, filter, strength, rot) {
         val b = base
         value = if (b == null) null else withContext(Dispatchers.Default) {
-            var x = Img.apply(b, filter)
+            var x = Cv.apply(b, filter, strength)
             if (rot % 360 != 0) x = Img.rotate(x, rot.toFloat())
             x.asImageBitmap()
         }
     }
 
     fun save() {
+        val f = filter
+        val s = strength
+        val r = rot
+        val targets = if (allPages) d.pages.toList() else listOf(page)
         scope.launch {
-            Busy.msg = "جاري الحفظ…"
             try {
                 withContext(Dispatchers.IO) {
-                    val full = Img.decode(file, 3000) ?: throw Exception("تعذر قراءة الصفحة")
-                    var x = Img.apply(full, filter)
-                    if (rot % 360 != 0) x = Img.rotate(x, rot.toFloat())
-                    Store.replacePage(d, page, x)
+                    targets.forEachIndexed { i, p ->
+                        Busy.msg = ctx.getString(R.string.busy_processing, i + 1, targets.size)
+                        val full = Img.decode(Store.file(d, p), 3000) ?: return@forEachIndexed
+                        var x = Cv.apply(full, f, s)
+                        if (r % 360 != 0) x = Img.rotate(x, r.toFloat())
+                        Store.replacePage(d, p, x)
+                    }
                 }
                 a.back()
             } catch (e: Exception) {
-                toast(ctx, "حدث خطأ: ${e.message}")
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
             } finally {
                 Busy.msg = null
             }
@@ -66,12 +98,12 @@ fun EditScreen(id: String, page: String, a: Actions) {
 
     fun ocrPage() {
         scope.launch {
-            Busy.msg = "جاري التعرف على النص…"
+            Busy.msg = ctx.getString(R.string.busy_ocr)
             try {
                 val t = Ocr.file(file)
                 a.go(Scr.TextS(d.id, t))
             } catch (e: Exception) {
-                toast(ctx, "حدث خطأ: ${e.message}")
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
             } finally {
                 Busy.msg = null
             }
@@ -81,11 +113,11 @@ fun EditScreen(id: String, page: String, a: Actions) {
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.Close, "إلغاء") } },
-                title = { Text("تعديل الصفحة ${idx + 1}") },
+                navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) } },
+                title = { Text(stringResource(R.string.edit_page_n, idx + 1)) },
                 actions = {
                     TextButton(onClick = { save() }, enabled = filter != Filter.ORIGINAL || rot % 360 != 0) {
-                        Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text("حفظ")
+                        Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text(stringResource(R.string.save))
                     }
                 },
             )
@@ -98,18 +130,57 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 else CircularProgressIndicator()
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                ToolBtn(Icons.Filled.RotateRight, "تدوير يمين") { rot += 90 }
-                ToolBtn(Icons.Filled.RotateLeft, "تدوير يسار") { rot -= 90 }
-                ToolBtn(Icons.Filled.TextFields, "نص الصفحة") { ocrPage() }
-                ToolBtn(Icons.Filled.Share, "مشاركة") { Share.files(ctx, listOf(file), "image/jpeg") }
-                ToolBtn(Icons.Filled.Delete, "حذف") { Store.removePage(d, page); a.back() }
+                ToolBtn(Icons.Filled.RotateLeft, stringResource(R.string.rotate_left)) { rot -= 90 }
+                ToolBtn(Icons.Filled.RotateRight, stringResource(R.string.rotate_right)) { rot += 90 }
+                ToolBtn(Icons.Filled.TextFields, stringResource(R.string.page_text)) { ocrPage() }
+                ToolBtn(Icons.Filled.Share, stringResource(R.string.share)) { Share.files(ctx, listOf(file), "image/jpeg") }
+                ToolBtn(Icons.Filled.Delete, stringResource(R.string.delete)) { Store.removePage(d, page); a.back() }
+            }
+            if (filter != Filter.ORIGINAL) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(filter.label), style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Slider(strength, { strengths[filter] = it }, Modifier.weight(1f))
+                    Text("${(strength * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(44.dp), textAlign = TextAlign.End)
+                }
             }
             LazyRow(
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.navigationBarsPadding(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(Filter.entries) { f -> FilterChip(filter == f, { filter = f }, label = { Text(f.label) }) }
+                items(Filter.entries) { f ->
+                    val sel = filter == f
+                    Column(
+                        Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).clickable { filter = f },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(70.dp, 92.dp).clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    if (sel) BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
+                                    else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    RoundedCornerShape(8.dp),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val t = thumbs[f]
+                            if (t != null) Image(t, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        }
+                        Text(
+                            stringResource(f.label), style = MaterialTheme.typography.labelSmall, maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            color = if (sel) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(allPages, { allPages = it })
+                Text(stringResource(R.string.apply_all_pages, d.pages.size))
             }
         }
     }

@@ -25,12 +25,12 @@ object Share {
             }
         }
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        c.startActivity(Intent.createChooser(i, "مشاركة عبر"))
+        c.startActivity(Intent.createChooser(i, c.getString(R.string.share_via)))
     }
 
     fun text(c: Context, t: String) {
         val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, t) }
-        c.startActivity(Intent.createChooser(i, "مشاركة النص"))
+        c.startActivity(Intent.createChooser(i, c.getString(R.string.share_text)))
     }
 
     /** Saves to Pictures/ESMO-Scanner (images) or Download/ESMO-Scanner (PDF, TXT). */

@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,7 @@ fun SignScreen(id: String, a: Actions) {
     val scope = rememberCoroutineScope()
     val d = remember { Store.load(id) }
     if (d == null || d.pages.isEmpty()) {
-        LaunchedEffect(Unit) { toast(ctx, "أضف صفحة أولاً"); a.back() }
+        LaunchedEffect(Unit) { toast(ctx, ctx.getString(R.string.add_page_first)); a.back() }
         return
     }
     val savedFile = remember { File(ctx.filesDir, "signature.png") }
@@ -58,24 +59,24 @@ fun SignScreen(id: String, a: Actions) {
 
     fun apply() {
         scope.launch {
-            Busy.msg = "جاري إضافة التوقيع…"
+            Busy.msg = ctx.getString(R.string.busy_sign)
             try {
                 withContext(Dispatchers.IO) {
                     val pts = strokes.map { s -> s.map { PointF(it.x, it.y) } }
                     val sig = if (pts.isNotEmpty()) {
                         Img.signature(pts, ink.toArgb(), strokePx)?.also { Img.savePng(it, savedFile) }
                     } else saved
-                    if (sig == null) throw Exception("ارسم توقيعك أولاً")
+                    if (sig == null) throw Exception(ctx.getString(R.string.draw_first))
                     val targets = if (pageIdx < 0) d.pages.toList() else listOf(d.pages[pageIdx])
                     for (p in targets) {
                         val full = Img.decode(Store.file(d, p), 3000) ?: continue
                         Store.replacePage(d, p, Img.stamp(full, sig, corner, scale))
                     }
                 }
-                toast(ctx, "تمت إضافة التوقيع")
+                toast(ctx, ctx.getString(R.string.sign_done))
                 a.back()
             } catch (e: Exception) {
-                toast(ctx, e.message ?: "حدث خطأ")
+                toast(ctx, e.message ?: ctx.getString(R.string.err_generic, ""))
             } finally {
                 Busy.msg = null
             }
@@ -85,9 +86,9 @@ fun SignScreen(id: String, a: Actions) {
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.ArrowBack, "رجوع") } },
-                title = { Text("التوقيع الإلكتروني") },
-                actions = { TextButton(onClick = { apply() }) { Text("تطبيق") } },
+                navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) } },
+                title = { Text(stringResource(R.string.esign)) },
+                actions = { TextButton(onClick = { apply() }) { Text(stringResource(R.string.apply)) } },
             )
         },
     ) { pad ->
@@ -95,7 +96,7 @@ fun SignScreen(id: String, a: Actions) {
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("ارسم توقيعك داخل المربع", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.draw_inside), style = MaterialTheme.typography.titleSmall)
             Canvas(
                 Modifier.fillMaxWidth().height(220.dp)
                     .background(Color.White, RoundedCornerShape(12.dp))
@@ -125,24 +126,24 @@ fun SignScreen(id: String, a: Actions) {
                     })
                 }
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { strokes.clear() }) { Text("مسح الرسم") }
+                OutlinedButton(onClick = { strokes.clear() }) { Text(stringResource(R.string.clear_drawing)) }
             }
             if (saved != null) {
-                Text("توقيعك المحفوظ (يُستخدم إذا لم ترسم توقيعًا جديدًا):", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.saved_sig), style = MaterialTheme.typography.bodySmall)
                 Image(saved.asImageBitmap(), null, Modifier.height(60.dp))
             }
             HorizontalDivider()
-            Text("الصفحة", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.page), style = MaterialTheme.typography.titleSmall)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { FilterChip(pageIdx == -1, { pageIdx = -1 }, label = { Text("كل الصفحات") }) }
-                items(d.pages.size) { i -> FilterChip(pageIdx == i, { pageIdx = i }, label = { Text("صفحة ${i + 1}") }) }
+                item { FilterChip(pageIdx == -1, { pageIdx = -1 }, label = { Text(stringResource(R.string.all_pages)) }) }
+                items(d.pages.size) { i -> FilterChip(pageIdx == i, { pageIdx = i }, label = { Text(stringResource(R.string.page_n, i + 1)) }) }
             }
-            Text("المكان", style = MaterialTheme.typography.titleSmall)
-            val corners = listOf("أسفل يمين", "أسفل يسار", "أعلى يمين", "أعلى يسار")
+            Text(stringResource(R.string.position), style = MaterialTheme.typography.titleSmall)
+            val corners = listOf(stringResource(R.string.c_br), stringResource(R.string.c_bl), stringResource(R.string.c_tr), stringResource(R.string.c_tl))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(corners.size) { i -> FilterChip(corner == i, { corner = i }, label = { Text(corners[i]) }) }
             }
-            Text("الحجم: ${(scale * 100).toInt()}% من عرض الصفحة", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.sig_size, (scale * 100).toInt()), style = MaterialTheme.typography.titleSmall)
             Slider(scale, { scale = it }, valueRange = 0.12f..0.6f)
         }
     }

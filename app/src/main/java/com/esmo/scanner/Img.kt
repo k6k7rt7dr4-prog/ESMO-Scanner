@@ -5,8 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -18,16 +16,6 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
-
-enum class Filter(val label: String) {
-    ORIGINAL("الأصلي"),
-    MAGIC("ألوان سحرية"),
-    ENHANCE("تحسين تلقائي"),
-    LIGHTEN("تفتيح"),
-    GRAY("رمادي"),
-    BW("أبيض وأسود"),
-    ECO("توفير الحبر"),
-}
 
 object Img {
     private fun sample(w: Int, h: Int, maxDim: Int): Int {
@@ -71,62 +59,6 @@ object Img {
     fun savePng(b: Bitmap, f: File) {
         f.parentFile?.mkdirs()
         FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    }
-
-    private fun withMatrix(b: Bitmap, m: ColorMatrix): Bitmap {
-        val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(m) }
-        Canvas(out).drawBitmap(b, 0f, 0f, p)
-        return out
-    }
-
-    private fun contrast(c: Float, br: Float) = ColorMatrix(
-        floatArrayOf(
-            c, 0f, 0f, 0f, br,
-            0f, c, 0f, 0f, br,
-            0f, 0f, c, 0f, br,
-            0f, 0f, 0f, 1f, 0f,
-        )
-    )
-
-    private fun sat(s: Float, then: ColorMatrix) = ColorMatrix().apply {
-        setSaturation(s)
-        postConcat(then)
-    }
-
-    fun apply(b: Bitmap, f: Filter): Bitmap = when (f) {
-        Filter.ORIGINAL -> b
-        Filter.MAGIC -> withMatrix(b, sat(1.45f, contrast(1.45f, -28f)))
-        Filter.ENHANCE -> withMatrix(b, contrast(1.3f, -18f))
-        Filter.LIGHTEN -> withMatrix(b, contrast(1.1f, 35f))
-        Filter.GRAY -> withMatrix(b, sat(0f, contrast(1.25f, -12f)))
-        Filter.BW -> threshold(b)
-        Filter.ECO -> withMatrix(b, sat(0f, contrast(0.7f, 95f)))
-    }
-
-    private fun lum(c: Int) =
-        ((c shr 16) and 255) * 0.299f + ((c shr 8) and 255) * 0.587f + (c and 255) * 0.114f
-
-    /** Adaptive black & white: compares each pixel with a blurred background estimate, so shadows don't turn black. */
-    fun threshold(b: Bitmap): Bitmap {
-        val w = b.width
-        val h = b.height
-        val small = Bitmap.createScaledBitmap(b, max(1, w / 24), max(1, h / 24), true)
-        val bg = Bitmap.createScaledBitmap(small, w, h, true)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val row = IntArray(w)
-        val brow = IntArray(w)
-        for (y in 0 until h) {
-            b.getPixels(row, 0, w, 0, y, w, 1)
-            bg.getPixels(brow, 0, w, 0, y, w, 1)
-            for (x in 0 until w) {
-                row[x] = if (lum(row[x]) < lum(brow[x]) * 0.82f) Color.BLACK else Color.WHITE
-            }
-            out.setPixels(row, 0, w, 0, y, w, 1)
-        }
-        small.recycle()
-        bg.recycle()
-        return out
     }
 
     /** Puts the front and back of an ID card on one A4 page. */

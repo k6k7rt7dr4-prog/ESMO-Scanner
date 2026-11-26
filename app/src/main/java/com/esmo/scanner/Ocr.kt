@@ -31,12 +31,12 @@ object Ocr {
         return recognizer.process(InputImage.fromBitmap(b, 0)).await().text
     }
 
-    suspend fun doc(d: Doc): String {
+    suspend fun doc(c: android.content.Context, d: Doc): String {
         val sb = StringBuilder()
         Store.files(d).forEachIndexed { i, f ->
-            Busy.msg = "جاري استخراج النص… صفحة ${i + 1} من ${d.pages.size}"
+            Busy.msg = c.getString(R.string.busy_ocr_page, i + 1, d.pages.size)
             val t = file(f)
-            if (d.pages.size > 1) sb.append("— صفحة ${i + 1} —\n")
+            if (d.pages.size > 1) sb.append("— ").append(c.getString(R.string.page_n, i + 1)).append(" —\n")
             sb.append(t).append("\n\n")
         }
         return sb.toString().trim()

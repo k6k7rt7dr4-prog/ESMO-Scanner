@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -49,39 +50,39 @@ fun DocScreen(id: String, a: Actions) {
             try {
                 block()
             } catch (e: Exception) {
-                toast(ctx, "حدث خطأ: ${e.message}")
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
             } finally {
                 Busy.msg = null
             }
         }
     }
 
-    fun ocrAll() = work("جاري استخراج النص…") {
-        val t = Ocr.doc(d)
+    fun ocrAll() = work(ctx.getString(R.string.busy_ocr)) {
+        val t = Ocr.doc(ctx, d)
         d.ocr = t
         withContext(Dispatchers.IO) { Store.save(d, false) }
         a.go(Scr.TextS(d.id))
     }
 
-    fun printDoc() = work("جاري التحضير للطباعة…") {
+    fun printDoc() = work(ctx.getString(R.string.busy_print)) {
         val f = withContext(Dispatchers.IO) { Pdf.export(ctx, d, Pdf.Q.MID, true, "") }
         Pdf.print(ctx, f, d.name)
     }
 
-    fun saveImages() = work("جاري الحفظ في المعرض…") {
+    fun saveImages() = work(ctx.getString(R.string.busy_gallery)) {
         val n = withContext(Dispatchers.IO) {
             Store.files(d).mapIndexed { i, f ->
                 Share.saveToMedia(ctx, f, "${Pdf.safe(d.name)}_${i + 1}.jpg", "image/jpeg", true)
             }.count { it }
         }
-        toast(ctx, "تم حفظ $n صورة في المعرض (Pictures/ESMO-Scanner)")
+        toast(ctx, ctx.getString(R.string.saved_n_images, n))
     }
 
     fun idCardMerge() {
         if (d.pages.size < 2) {
-            toast(ctx, "تحتاج صفحتين على الأقل (الوجه والظهر)"); return
+            toast(ctx, ctx.getString(R.string.need_two_pages)); return
         }
-        work("جاري تجهيز بطاقة الهوية…") {
+        work(ctx.getString(R.string.busy_id)) {
             withContext(Dispatchers.IO) {
                 val p0 = d.pages[0]
                 val p1 = d.pages[1]
@@ -93,39 +94,39 @@ fun DocScreen(id: String, a: Actions) {
                     Store.removePage(d, p1)
                 }
             }
-            toast(ctx, "تم دمج الوجهين في صفحة واحدة")
+            toast(ctx, ctx.getString(R.string.id_done))
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.ArrowBack, "رجوع") } },
+                navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) } },
                 title = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     IconButton(onClick = { dialog = "export" }) { Icon(Icons.Filled.PictureAsPdf, "PDF") }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "المزيد") }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(
-                                text = { Text("إعادة تسمية") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                text = { Text(stringResource(R.string.rename)) }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
                                 onClick = { menu = false; dialog = "rename" },
                             )
                             DropdownMenuItem(
-                                text = { Text("نقل إلى مجلد") }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
+                                text = { Text(stringResource(R.string.move_folder)) }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
                                 onClick = { menu = false; dialog = "folder" },
                             )
                             DropdownMenuItem(
-                                text = { Text(if (d.fav) "إزالة من المفضلة" else "إضافة للمفضلة") },
+                                text = { Text(if (d.fav) stringResource(R.string.fav_remove) else stringResource(R.string.fav_add)) },
                                 leadingIcon = { Icon(Icons.Filled.Star, null) },
                                 onClick = { menu = false; d.fav = !d.fav; Store.save(d, false) },
                             )
                             DropdownMenuItem(
-                                text = { Text("دمج مستند آخر هنا") }, leadingIcon = { Icon(Icons.Filled.MergeType, null) },
+                                text = { Text(stringResource(R.string.merge_here)) }, leadingIcon = { Icon(Icons.Filled.MergeType, null) },
                                 onClick = { menu = false; dialog = "merge" },
                             )
                             DropdownMenuItem(
-                                text = { Text("حذف المستند") }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                text = { Text(stringResource(R.string.delete_doc)) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
                                 onClick = { menu = false; dialog = "delete" },
                             )
                         }
@@ -139,14 +140,14 @@ fun DocScreen(id: String, a: Actions) {
                     Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState())
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 ) {
-                    ToolBtn(Icons.Filled.AddAPhoto, "إضافة صفحة") { a.scan(d.id, ScanMode.NORMAL) }
-                    ToolBtn(Icons.Filled.AddPhotoAlternate, "من المعرض") { a.pickImages(d.id) }
-                    ToolBtn(Icons.Filled.TextFields, "استخراج النص") { ocrAll() }
-                    ToolBtn(Icons.Filled.Share, "مشاركة صور") { Share.files(ctx, Store.files(d), "image/jpeg") }
-                    ToolBtn(Icons.Filled.Download, "حفظ بالمعرض") { saveImages() }
-                    ToolBtn(Icons.Filled.Print, "طباعة") { printDoc() }
-                    ToolBtn(Icons.Filled.Draw, "توقيع") { a.go(Scr.Sign(d.id)) }
-                    ToolBtn(Icons.Filled.Badge, "بطاقة هوية") { idCardMerge() }
+                    ToolBtn(Icons.Filled.AddAPhoto, stringResource(R.string.add_page)) { a.go(Scr.Batch(d.id)) }
+                    ToolBtn(Icons.Filled.AddPhotoAlternate, stringResource(R.string.from_gallery)) { a.pickImages(d.id) }
+                    ToolBtn(Icons.Filled.TextFields, stringResource(R.string.extract_text)) { ocrAll() }
+                    ToolBtn(Icons.Filled.Share, stringResource(R.string.share_images)) { Share.files(ctx, Store.files(d), "image/jpeg") }
+                    ToolBtn(Icons.Filled.Download, stringResource(R.string.save_gallery)) { saveImages() }
+                    ToolBtn(Icons.Filled.Print, stringResource(R.string.print)) { printDoc() }
+                    ToolBtn(Icons.Filled.Draw, stringResource(R.string.sign)) { a.go(Scr.Sign(d.id)) }
+                    ToolBtn(Icons.Filled.Badge, stringResource(R.string.t_id)) { idCardMerge() }
                 }
             }
         },
@@ -171,32 +172,32 @@ fun DocScreen(id: String, a: Actions) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         IconButton(enabled = i > 0, onClick = {
                             Collections.swap(d.pages, i, i - 1); Store.save(d)
-                        }) { Icon(Icons.Filled.KeyboardArrowRight, "تقديم") }
+                        }) { Icon(Icons.Filled.KeyboardArrowRight, stringResource(R.string.move_earlier)) }
                         IconButton(onClick = {
-                            work("جاري الاستخراج…") {
+                            work(ctx.getString(R.string.busy_extract)) {
                                 val nd = withContext(Dispatchers.IO) {
-                                    val x = Store.create("${d.name} - صفحة ${i + 1}", d.folder)
+                                    val x = Store.create(d.name + " - " + ctx.getString(R.string.page_n, i + 1), d.folder)
                                     Store.copyPage(d, p, x); Store.save(x); x
                                 }
-                                toast(ctx, "تم إنشاء مستند جديد: ${nd.name}")
+                                toast(ctx, ctx.getString(R.string.new_doc_created, nd.name))
                             }
-                        }) { Icon(Icons.Filled.ContentCut, "استخراج لمستند جديد") }
-                        IconButton(onClick = { Store.removePage(d, p) }) { Icon(Icons.Filled.Delete, "حذف الصفحة") }
+                        }) { Icon(Icons.Filled.ContentCut, stringResource(R.string.extract_page)) }
+                        IconButton(onClick = { Store.removePage(d, p) }) { Icon(Icons.Filled.Delete, stringResource(R.string.delete_page)) }
                         IconButton(enabled = i < d.pages.lastIndex, onClick = {
                             Collections.swap(d.pages, i, i + 1); Store.save(d)
-                        }) { Icon(Icons.Filled.KeyboardArrowLeft, "تأخير") }
+                        }) { Icon(Icons.Filled.KeyboardArrowLeft, stringResource(R.string.move_later)) }
                     }
                 }
             }
             item {
-                Card(onClick = { a.scan(d.id, ScanMode.NORMAL) }) {
+                Card(onClick = { a.go(Scr.Batch(d.id)) }) {
                     Column(
                         Modifier.fillMaxWidth().aspectRatio(0.72f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(Icons.Filled.Add, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("إضافة صفحات")
+                        Text(stringResource(R.string.add_pages))
                     }
                 }
             }
@@ -208,14 +209,14 @@ fun DocScreen(id: String, a: Actions) {
             var n by remember { mutableStateOf(d.name) }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
-                title = { Text("إعادة تسمية") },
+                title = { Text(stringResource(R.string.rename)) },
                 text = { OutlinedTextField(n, { n = it }, singleLine = true) },
                 confirmButton = {
                     TextButton(onClick = {
                         if (n.isNotBlank()) { d.name = n.trim(); Store.save(d) }; dialog = ""
-                    }) { Text("حفظ") }
+                    }) { Text(stringResource(R.string.save)) }
                 },
-                dismissButton = { TextButton(onClick = { dialog = "" }) { Text("إلغاء") } },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
             )
         }
 
@@ -224,17 +225,17 @@ fun DocScreen(id: String, a: Actions) {
             val existing = remember { Store.folders() }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
-                title = { Text("نقل إلى مجلد") },
+                title = { Text(stringResource(R.string.move_folder)) },
                 text = {
                     Column {
-                        OutlinedTextField(n, { n = it }, singleLine = true, label = { Text("اسم المجلد (فارغ = بدون مجلد)") })
+                        OutlinedTextField(n, { n = it }, singleLine = true, label = { Text(stringResource(R.string.folder_hint)) })
                         if (existing.isNotEmpty()) LazyRow(
                             Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) { items(existing) { f -> AssistChip(onClick = { n = f }, label = { Text(f) }) } }
                     }
                 },
-                confirmButton = { TextButton(onClick = { d.folder = n.trim(); Store.save(d); dialog = "" }) { Text("نقل") } },
-                dismissButton = { TextButton(onClick = { dialog = "" }) { Text("إلغاء") } },
+                confirmButton = { TextButton(onClick = { d.folder = n.trim(); Store.save(d); dialog = "" }) { Text(stringResource(R.string.move)) } },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
             )
         }
 
@@ -242,17 +243,17 @@ fun DocScreen(id: String, a: Actions) {
             val others = remember { Store.all().filter { it.id != d.id } }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
-                title = { Text("اختر مستندًا لدمج صفحاته هنا") },
+                title = { Text(stringResource(R.string.merge_title)) },
                 text = {
-                    if (others.isEmpty()) Text("لا توجد مستندات أخرى.")
+                    if (others.isEmpty()) Text(stringResource(R.string.no_other_docs))
                     else LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         items(others) { o ->
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
                                     dialog = ""
-                                    work("جاري الدمج…") {
+                                    work(ctx.getString(R.string.busy_merge)) {
                                         withContext(Dispatchers.IO) { o.pages.forEach { Store.copyPage(o, it, d) }; Store.save(d) }
-                                        toast(ctx, "تمت إضافة ${o.pages.size} صفحة")
+                                        toast(ctx, ctx.getString(R.string.added_n_pages, o.pages.size))
                                     }
                                 }.padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -264,16 +265,16 @@ fun DocScreen(id: String, a: Actions) {
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { dialog = "" }) { Text("إغلاق") } },
+                confirmButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.close)) } },
             )
         }
 
         "delete" -> AlertDialog(
             onDismissRequest = { dialog = "" },
-            title = { Text("حذف المستند؟") },
-            text = { Text("سيتم حذف «${d.name}» وكل صفحاته نهائيًا.") },
-            confirmButton = { TextButton(onClick = { dialog = ""; Store.delete(d); a.back() }) { Text("حذف") } },
-            dismissButton = { TextButton(onClick = { dialog = "" }) { Text("إلغاء") } },
+            title = { Text(stringResource(R.string.delete_doc_q)) },
+            text = { Text(stringResource(R.string.delete_doc_msg, d.name)) },
+            confirmButton = { TextButton(onClick = { dialog = ""; Store.delete(d); a.back() }) { Text(stringResource(R.string.delete)) } },
+            dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
         )
 
         "export" -> {
@@ -282,13 +283,13 @@ fun DocScreen(id: String, a: Actions) {
             var wm by remember { mutableStateOf("") }
             fun run(action: String) {
                 dialog = ""
-                work("جاري إنشاء PDF…") {
+                work(ctx.getString(R.string.busy_pdf)) {
                     val f = withContext(Dispatchers.IO) { Pdf.export(ctx, d, q, a4, wm) }
                     when (action) {
                         "share" -> Share.files(ctx, listOf(f), "application/pdf")
                         "save" -> {
                             val ok = withContext(Dispatchers.IO) { Share.saveToMedia(ctx, f, f.name, "application/pdf", false) }
-                            toast(ctx, if (ok) "تم الحفظ في التنزيلات/ESMO-Scanner" else "تعذر الحفظ")
+                            toast(ctx, if (ok) ctx.getString(R.string.saved_downloads) else ctx.getString(R.string.save_failed))
                         }
                         "print" -> Pdf.print(ctx, f, d.name)
                     }
@@ -296,31 +297,31 @@ fun DocScreen(id: String, a: Actions) {
             }
             AlertDialog(
                 onDismissRequest = { dialog = "" },
-                title = { Text("تصدير PDF") },
+                title = { Text(stringResource(R.string.export_pdf)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("الجودة / الضغط", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.quality), style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Pdf.Q.entries.forEach { o -> FilterChip(q == o, { q = o }, label = { Text(o.label) }) }
+                            Pdf.Q.entries.forEach { o -> FilterChip(q == o, { q = o }, label = { Text(stringResource(o.label)) }) }
                         }
-                        Text("حجم الصفحة", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.page_size), style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(a4, { a4 = true }, label = { Text("A4") })
-                            FilterChip(!a4, { a4 = false }, label = { Text("حجم الصورة") })
+                            FilterChip(!a4, { a4 = false }, label = { Text(stringResource(R.string.image_size)) })
                         }
                         OutlinedTextField(
                             wm, { wm = it }, singleLine = true,
-                            label = { Text("علامة مائية (اختياري)") },
+                            label = { Text(stringResource(R.string.watermark_hint)) },
                             leadingIcon = { Icon(Icons.Filled.WaterDrop, null) },
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Button(onClick = { run("share") }) { Text("مشاركة") }
-                            OutlinedButton(onClick = { run("save") }) { Text("حفظ") }
-                            OutlinedButton(onClick = { run("print") }) { Text("طباعة") }
+                            Button(onClick = { run("share") }) { Text(stringResource(R.string.share)) }
+                            OutlinedButton(onClick = { run("save") }) { Text(stringResource(R.string.save)) }
+                            OutlinedButton(onClick = { run("print") }) { Text(stringResource(R.string.print)) }
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { dialog = "" }) { Text("إغلاق") } },
+                confirmButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.close)) } },
             )
         }
     }

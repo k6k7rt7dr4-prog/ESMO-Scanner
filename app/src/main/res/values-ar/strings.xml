@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unlock_subtitle">افتح القفل للوصول إلى مستنداتك</string>
+    <string name="locked_title">ESMO-Scanner مقفل</string>
+    <string name="unlock">فتح القفل</string>
+    <string name="busy_saving_pages">جاري حفظ الصفحات…</string>
+    <string name="name_id_card">بطاقة هوية %1$s</string>
+    <string name="name_text">نص %1$s</string>
+    <string name="name_doc">مستند %1$s</string>
+    <string name="err_generic">حدث خطأ: %1$s</string>
+    <string name="busy_import_pdf">جاري استيراد PDF…</string>
+    <string name="err_import">تعذر الاستيراد: %1$s</string>
+    <string name="err_scanner">تعذر فتح الماسح: %1$s</string>
+    <string name="err_qr">تعذر تشغيل قارئ QR: %1$s</string>
+    <string name="qr_result">نتيجة QR / الباركود</string>
+    <string name="copied">تم النسخ</string>
+    <string name="copy">نسخ</string>
+    <string name="err_no_app">لا يوجد تطبيق لفتح الرابط</string>
+    <string name="open">فتح</string>
+    <string name="share">مشاركة</string>
+    <string name="err_open_file">تعذر فتح الملف</string>
+    <string name="imported_pdf">PDF مستورد</string>
+    <string name="q_low">حجم صغير</string>
+    <string name="q_mid">متوسط</string>
+    <string name="q_high">جودة عالية</string>
+    <string name="busy_ocr_page">جاري استخراج النص… صفحة %1$d من %2$d</string>
+    <string name="page_n">صفحة %1$d</string>
+    <string name="share_via">مشاركة عبر</string>
+    <string name="share_text">مشاركة النص</string>
+    <string name="f_original">الأصلي</string>
+    <string name="f_no_shadow">إزالة الظل</string>
+    <string name="f_magic">ألوان سحرية</string>
+    <string name="f_enhance">تحسين</string>
+    <string name="f_lighten">تفتيح</string>
+    <string name="f_gray">رمادي</string>
+    <string name="f_bw">أبيض وأسود</string>
+    <string name="f_eco">توفير الحبر</string>
+    <string name="f_no_ink">إزالة خط اليد</string>
+    <string name="t_book">تصوير متتالي</string>
+    <string name="t_smart">مسح ذكي</string>
+    <string name="t_id">بطاقة هوية</string>
+    <string name="t_ocr">صورة إلى نص</string>
+    <string name="t_images">استيراد صور</string>
+    <string name="t_pdf">استيراد PDF</string>
+    <string name="t_qr">قارئ QR</string>
+    <string name="settings">الإعدادات</string>
+    <string name="scan">مسح</string>
+    <string name="search_hint">ابحث في الأسماء وداخل النصوص</string>
+    <string name="clear">مسح</string>
+    <string name="all_n">الكل (%1$d)</string>
+    <string name="favorites">المفضلة</string>
+    <string name="empty_docs">لا توجد مستندات بعد.
+اضغط «مسح» لتصوير أول مستند.</string>
+    <string name="no_results">لا توجد نتائج.</string>
+    <string name="pages_date">%1$d صفحة  •  %2$s</string>
+    <string name="has_text">يحتوي نصًا قابلاً للبحث</string>
+    <string name="favorite">مفضلة</string>
+    <string name="busy_ocr">جاري استخراج النص…</string>
+    <string name="busy_print">جاري التحضير للطباعة…</string>
+    <string name="busy_gallery">جاري الحفظ في المعرض…</string>
+    <string name="saved_n_images">تم حفظ %1$d صورة في Pictures/ESMO-Scanner</string>
+    <string name="need_two_pages">تحتاج صفحتين على الأقل (الوجه والظهر)</string>
+    <string name="busy_id">جاري تجهيز بطاقة الهوية…</string>
+    <string name="id_done">تم دمج الوجهين في صفحة واحدة</string>
+    <string name="back">رجوع</string>
+    <string name="more">المزيد</string>
+    <string name="rename">إعادة تسمية</string>
+    <string name="move_folder">نقل إلى مجلد</string>
+    <string name="fav_remove">إزالة من المفضلة</string>
+    <string name="fav_add">إضافة للمفضلة</string>
+    <string name="merge_here">دمج مستند آخر هنا</string>
+    <string name="delete_doc">حذف المستند</string>
+    <string name="add_page">إضافة صفحات</string>
+    <string name="from_gallery">من المعرض</string>
+    <string name="extract_text">استخراج النص</string>
+    <string name="share_images">مشاركة صور</string>
+    <string name="save_gallery">حفظ بالمعرض</string>
+    <string name="print">طباعة</string>
+    <string name="sign">توقيع</string>
+    <string name="move_earlier">تقديم</string>
+    <string name="busy_extract">جاري الاستخراج…</string>
+    <string name="new_doc_created">تم إنشاء مستند جديد: %1$s</string>
+    <string name="extract_page">استخراج لمستند جديد</string>
+    <string name="delete_page">حذف الصفحة</string>
+    <string name="move_later">تأخير</string>
+    <string name="add_pages">إضافة صفحات</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="folder_hint">اسم المجلد (فارغ = بدون مجلد)</string>
+    <string name="move">نقل</string>
+    <string name="merge_title">اختر مستندًا لدمج صفحاته هنا</string>
+    <string name="no_other_docs">لا توجد مستندات أخرى.</string>
+    <string name="busy_merge">جاري الدمج…</string>
+    <string name="added_n_pages">تمت إضافة %1$d صفحة</string>
+    <string name="close">إغلاق</string>
+    <string name="delete_doc_q">حذف المستند؟</string>
+    <string name="delete_doc_msg">سيتم حذف «%1$s» وكل صفحاته نهائيًا.</string>
+    <string name="delete">حذف</string>
+    <string name="busy_pdf">جاري إنشاء PDF…</string>
+    <string name="saved_downloads">تم الحفظ في التنزيلات/ESMO-Scanner</string>
+    <string name="save_failed">تعذر الحفظ</string>
+    <string name="export_pdf">تصدير PDF</string>
+    <string name="quality">الجودة / الضغط</string>
+    <string name="page_size">حجم الصفحة</string>
+    <string name="image_size">حجم الصورة</string>
+    <string name="watermark_hint">علامة مائية (اختياري)</string>
+    <string name="camera_denied">إذن الكاميرا مطلوب للمسح</string>
+    <string name="camera_needed">ESMO-Scanner يحتاج الكاميرا لتصوير الصفحات.</string>
+    <string name="allow_camera">السماح بالكاميرا</string>
+    <string name="busy_processing">جاري معالجة صفحة %1$d من %2$d…</string>
+    <string name="flash">فلاش</string>
+    <string name="auto_capture">تلقائي</string>
+    <string name="auto_crop">قص</string>
+    <string name="auto_hint">تصوير تلقائي كل 3 ثوانٍ — اقلب الصفحات فقط</string>
+    <string name="batch_hint">اضغط زر التصوير لكل صفحة، ثم تم</string>
+    <string name="done_n">تم (%1$d)</string>
+    <string name="discard_q">تجاهل الصور؟</string>
+    <string name="discard_msg">سيتم فقد %1$d صفحة مصورة.</string>
+    <string name="discard">تجاهل</string>
+    <string name="keep_scanning">متابعة التصوير</string>
+    <string name="pdf_ready">ملف PDF جاهز</string>
+    <string name="pdf_ready_msg">تم حفظ %1$d صفحة باسم %2$s</string>
+    <string name="edit_page_n">تعديل الصفحة %1$d</string>
+    <string name="rotate_left">تدوير يسار</string>
+    <string name="rotate_right">تدوير يمين</string>
+    <string name="page_text">نص الصفحة</string>
+    <string name="apply_all_pages">تطبيق على كل الصفحات (%1$d)</string>
+    <string name="add_page_first">أضف صفحة أولاً</string>
+    <string name="busy_sign">جاري إضافة التوقيع…</string>
+    <string name="draw_first">ارسم توقيعك أولاً</string>
+    <string name="sign_done">تمت إضافة التوقيع</string>
+    <string name="esign">التوقيع الإلكتروني</string>
+    <string name="apply">تطبيق</string>
+    <string name="draw_inside">ارسم توقيعك داخل المربع</string>
+    <string name="clear_drawing">مسح الرسم</string>
+    <string name="saved_sig">توقيعك المحفوظ (يُستخدم إذا لم ترسم توقيعًا جديدًا):</string>
+    <string name="page">الصفحة</string>
+    <string name="all_pages">كل الصفحات</string>
+    <string name="position">المكان</string>
+    <string name="c_br">أسفل يمين</string>
+    <string name="c_bl">أسفل يسار</string>
+    <string name="c_tr">أعلى يمين</string>
+    <string name="c_tl">أعلى يسار</string>
+    <string name="sig_size">الحجم: %1$d%% من عرض الصفحة</string>
+    <string name="busy_translate">جاري الترجمة… (تحميل اللغة لأول مرة يحتاج إنترنت)</string>
+    <string name="err_translate">تعذرت الترجمة: %1$s</string>
+    <string name="extracted_text">النص المستخرج</string>
+    <string name="text_saved">تم حفظ النص مع المستند (قابل للبحث)</string>
+    <string name="edit_text_hint">يمكنك تعديل النص</string>
+    <string name="no_text_found">لم يُعثر على نص. ملاحظة: التعرف على النص يدعم الحروف اللاتينية (الإنجليزية، الفرنسية، الألمانية…).</string>
+    <string name="txt_file">ملف TXT</string>
+    <string name="read_aloud">قراءة بصوت</string>
+    <string name="stop">إيقاف</string>
+    <string name="translate_device">ترجمة على الجهاز</string>
+    <string name="from">من:</string>
+    <string name="to">إلى:</string>
+    <string name="translate">ترجمة</string>
+    <string name="copy_translation">نسخ الترجمة</string>
+    <string name="read">قراءة</string>
+    <string name="language">اللغة</string>
+    <string name="lang_system">لغة الموبايل</string>
+    <string name="app_lock">قفل التطبيق</string>
+    <string name="app_lock_sub">بالبصمة أو رمز قفل الشاشة</string>
+    <string name="enable_screen_lock">فعّل قفل الشاشة أو البصمة في إعدادات الهاتف أولاً</string>
+    <string name="storage_stats">%1$d مستند  •  %2$s ميجابايت</string>
+    <string name="features_title">مزايا ESMO-Scanner</string>
+    <string name="version_line">ESMO-Scanner الإصدار %1$s</string>
+    <string-array name="features">
+        <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
+        <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>
+        <item>الماسح الذكي من Google مع قص يدوي</item>
+        <item>إزالة الظل</item>
+        <item>فلاتر مع التحكم في قوتها: ألوان سحرية، تحسين، تفتيح، رمادي، أبيض وأسود، توفير الحبر</item>
+        <item>إزالة خط اليد بالحبر الملوّن</item>
+        <item>تطبيق الفلتر على كل الصفحات مرة واحدة</item>
+        <item>وضع بطاقة الهوية: الوجه والظهر في صفحة واحدة</item>
+        <item>استخراج النص (OCR) والبحث داخل المستندات</item>
+        <item>ترجمة على الجهاز وقراءة بصوت</item>
+        <item>تصدير PDF بضغط ومقاس A4 وعلامة مائية</item>
+        <item>توقيع إلكتروني</item>
+        <item>استيراد صور وملفات PDF</item>
+        <item>دمج المستندات، استخراج الصفحات، مجلدات ومفضلة</item>
+        <item>مشاركة، حفظ في المعرض والتنزيلات، طباعة</item>
+        <item>قارئ QR والباركود</item>
+        <item>قفل التطبيق بالبصمة</item>
+        <item>إنجليزي وعربي</item>
+    </string-array>
+</resources>

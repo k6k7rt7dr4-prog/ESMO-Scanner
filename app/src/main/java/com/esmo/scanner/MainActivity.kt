@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -42,7 +43,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -56,9 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
@@ -77,12 +76,14 @@ import java.util.Locale
 sealed interface Scr {
     data object Home : Scr
     data object Settings : Scr
+    data class Batch(val target: String? = null) : Scr
     data class DocS(val id: String) : Scr
     data class Edit(val id: String, val page: String) : Scr
     data class TextS(val id: String, val initial: String? = null) : Scr
     data class Sign(val id: String) : Scr
 }
 
+/** Modes for Google's smart scanner (single review flow). Continuous book scanning uses Scr.Batch. */
 enum class ScanMode { NORMAL, ID, OCR }
 
 class Actions(
@@ -115,24 +116,23 @@ fun authenticate(act: FragmentActivity, ok: () -> Unit) {
     prompt.authenticate(
         BiometricPrompt.PromptInfo.Builder()
             .setTitle("ESMO-Scanner")
-            .setSubtitle("افتح القفل للوصول إلى مستنداتك")
+            .setSubtitle(act.getString(R.string.unlock_subtitle))
             .setAllowedAuthenticators(AUTH)
             .build()
     )
 }
 
-class MainActivity : FragmentActivity() {
+class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Store.init(this)
+        Cv.init()
         val act = this
         setContent {
             EsmoTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    var unlocked by remember { mutableStateOf(!Prefs.lock(act)) }
-                    if (unlocked) MainApp(act) else LockScreen { authenticate(act) { unlocked = true } }
-                }
+                var unlocked by remember { mutableStateOf(!Prefs.lock(act)) }
+                if (unlocked) MainApp(act) else LockScreen { authenticate(act) { unlocked = true } }
             }
         }
     }
@@ -166,9 +166,9 @@ fun LockScreen(onUnlock: () -> Unit) {
         ) {
             Icon(Icons.Filled.Lock, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(16.dp))
-            Text("ESMO-Scanner مقفل", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.locked_title), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onUnlock) { Text("فتح القفل") }
+            Button(onClick = onUnlock) { Text(stringResource(R.string.unlock)) }
         }
     }
 }
@@ -196,13 +196,13 @@ fun MainApp(act: FragmentActivity) {
         val t = target
         val m = mode
         scope.launch {
-            Busy.msg = "جاري حفظ الصفحات…"
+            Busy.msg = ctx.getString(R.string.busy_saving_pages)
             try {
                 val d = withContext(Dispatchers.IO) {
                     val name = when (m) {
-                        ScanMode.ID -> "بطاقة هوية ${nowStamp()}"
-                        ScanMode.OCR -> "نص ${nowStamp()}"
-                        else -> "مستند ${nowStamp()}"
+                        ScanMode.ID -> ctx.getString(R.string.name_id_card, nowStamp())
+                        ScanMode.OCR -> ctx.getString(R.string.name_text, nowStamp())
+                        else -> ctx.getString(R.string.name_doc, nowStamp())
                     }
                     val doc = t?.let { Store.load(it) } ?: Store.create(name)
                     if (m == ScanMode.ID && uris.size >= 2) {
@@ -216,7 +216,7 @@ fun MainApp(act: FragmentActivity) {
                     doc
                 }
                 if (m == ScanMode.OCR) {
-                    val text = Ocr.doc(d)
+                    val text = Ocr.doc(ctx, d)
                     d.ocr = text
                     withContext(Dispatchers.IO) { Store.save(d, false) }
                     go(Scr.TextS(d.id))
@@ -224,7 +224,7 @@ fun MainApp(act: FragmentActivity) {
                     go(Scr.DocS(d.id))
                 }
             } catch (e: Exception) {
-                toast(ctx, "حدث خطأ: ${e.message}")
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
             } finally {
                 Busy.msg = null
             }
@@ -240,12 +240,12 @@ fun MainApp(act: FragmentActivity) {
     val imgL = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { ingest(it) }
     val pdfL = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) scope.launch {
-            Busy.msg = "جاري استيراد PDF…"
+            Busy.msg = ctx.getString(R.string.busy_import_pdf)
             try {
                 val d = withContext(Dispatchers.IO) { Pdf.import(ctx, u) }
                 go(Scr.DocS(d.id))
             } catch (e: Exception) {
-                toast(ctx, "تعذر الاستيراد: ${e.message}")
+                toast(ctx, ctx.getString(R.string.err_import, e.message ?: ""))
             } finally {
                 Busy.msg = null
             }
@@ -269,7 +269,7 @@ fun MainApp(act: FragmentActivity) {
         if (m == ScanMode.OCR) b.setPageLimit(10)
         GmsDocumentScanning.getClient(b.build()).getStartScanIntent(act)
             .addOnSuccessListener { scanL.launch(IntentSenderRequest.Builder(it).build()) }
-            .addOnFailureListener { toast(ctx, "تعذر فتح الماسح: ${it.message}") }
+            .addOnFailureListener { toast(ctx, ctx.getString(R.string.err_scanner, it.message ?: "")) }
     }
 
     fun pickImages(t: String?) {
@@ -281,7 +281,7 @@ fun MainApp(act: FragmentActivity) {
     fun qr() {
         GmsBarcodeScanning.getClient(ctx).startScan()
             .addOnSuccessListener { qrText = it.rawValue ?: it.displayValue ?: "" }
-            .addOnFailureListener { toast(ctx, "تعذر تشغيل قارئ QR: ${it.message}") }
+            .addOnFailureListener { toast(ctx, ctx.getString(R.string.err_qr, it.message ?: "")) }
     }
 
     val actions = Actions(
@@ -296,6 +296,7 @@ fun MainApp(act: FragmentActivity) {
         when (cur) {
             Scr.Home -> HomeScreen(actions)
             Scr.Settings -> SettingsScreen(act, actions)
+            is Scr.Batch -> BatchScreen(cur.target, actions)
             is Scr.DocS -> DocScreen(cur.id, actions)
             is Scr.Edit -> EditScreen(cur.id, cur.page, actions)
             is Scr.TextS -> TextScreen(cur.id, cur.initial, actions)
@@ -318,12 +319,12 @@ fun MainApp(act: FragmentActivity) {
     qrText?.let { t ->
         AlertDialog(
             onDismissRequest = { qrText = null },
-            title = { Text("نتيجة QR / الباركود") },
+            title = { Text(stringResource(R.string.qr_result)) },
             text = { SelectionContainer { Text(t) } },
             confirmButton = {
                 TextButton(onClick = {
-                    clip.setText(AnnotatedString(t)); toast(ctx, "تم النسخ"); qrText = null
-                }) { Text("نسخ") }
+                    clip.setText(AnnotatedString(t)); toast(ctx, ctx.getString(R.string.copied)); qrText = null
+                }) { Text(stringResource(R.string.copy)) }
             },
             dismissButton = {
                 Row {
@@ -331,11 +332,11 @@ fun MainApp(act: FragmentActivity) {
                         try {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(t)))
                         } catch (e: Exception) {
-                            toast(ctx, "لا يوجد تطبيق لفتح الرابط")
+                            toast(ctx, ctx.getString(R.string.err_no_app))
                         }
                         qrText = null
-                    }) { Text("فتح") }
-                    TextButton(onClick = { Share.text(ctx, t); qrText = null }) { Text("مشاركة") }
+                    }) { Text(stringResource(R.string.open)) }
+                    TextButton(onClick = { Share.text(ctx, t); qrText = null }) { Text(stringResource(R.string.share)) }
                 }
             },
         )
