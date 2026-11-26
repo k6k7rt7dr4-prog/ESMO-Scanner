@@ -25,6 +25,7 @@ import kotlin.math.max
 enum class Filter(@StringRes val label: Int, val defaultStrength: Float) {
     ORIGINAL(R.string.f_original, 0f),
     NO_SHADOW(R.string.f_no_shadow, 1f),
+    AI_SHADOW(R.string.f_ai_shadow, 1f),
     MAGIC(R.string.f_magic, 0.7f),
     ENHANCE(R.string.f_enhance, 0.6f),
     LIGHTEN(R.string.f_lighten, 0.5f),
@@ -131,6 +132,9 @@ object Cv {
             Filter.ORIGINAL -> src.clone()
             Filter.NO_SHADOW -> {
                 val sf = shadowFree(src); val r = blend(src, sf, s); sf.release(); r
+            }
+            Filter.AI_SHADOW -> {
+                val ai = toMat(AiShadow.run(b)); val r = blend(src, ai, s); ai.release(); r
             }
             Filter.MAGIC -> {
                 val sf = shadowFree(src)
@@ -255,6 +259,25 @@ object Cv {
         sf.setTo(Scalar(255.0, 255.0, 255.0), mask)
         mask.release(); linesF.release(); color.release()
         return sf
+    }
+
+    /** Multiplies the page by a smooth per-pixel RGB gain map computed at low resolution (HWC floats). */
+    fun applyGain(b: Bitmap, gain: FloatArray, w: Int, h: Int): Bitmap {
+        if (!ready) return b
+        val g = Mat(h, w, org.opencv.core.CvType.CV_32FC3)
+        g.put(0, 0, gain)
+        Imgproc.GaussianBlur(g, g, Size(0.0, 0.0), 1.5)
+        val src = toMat(b)
+        val gf = Mat()
+        Imgproc.resize(g, gf, src.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        val f = Mat()
+        src.convertTo(f, org.opencv.core.CvType.CV_32FC3)
+        Core.multiply(f, gf, f)
+        val out = Mat()
+        f.convertTo(out, org.opencv.core.CvType.CV_8UC3)
+        val r = toBmp(out)
+        g.release(); src.release(); gf.release(); f.release(); out.release()
+        return r
     }
 
     /** Column (x in pixels) of a book's centre fold: the darkest smoothed column in the middle third. */

@@ -26,8 +26,11 @@ object Ocr {
         "中文" to TranslateLanguage.CHINESE,
     )
 
-    suspend fun file(f: File): String {
+    private fun arabic(c: android.content.Context) = Prefs.ocrLang(c) == "ar" && ArabicOcr.ready(c)
+
+    suspend fun file(c: android.content.Context, f: File): String {
         val b = withContext(Dispatchers.IO) { Img.decode(f, 2400) } ?: return ""
+        if (arabic(c)) return withContext(Dispatchers.Default) { ArabicOcr.text(c, b) }
         return recognizer.process(InputImage.fromBitmap(b, 0)).await().text
     }
 
@@ -35,7 +38,7 @@ object Ocr {
         val sb = StringBuilder()
         Store.files(d).forEachIndexed { i, f ->
             Busy.msg = c.getString(R.string.busy_ocr_page, i + 1, d.pages.size)
-            val t = file(f)
+            val t = file(c, f)
             if (d.pages.size > 1) sb.append("— ").append(c.getString(R.string.page_n, i + 1)).append(" —\n")
             sb.append(t).append("\n\n")
         }
@@ -47,6 +50,7 @@ object Ocr {
 
     suspend fun lines(c: android.content.Context, f: File): List<Line> {
         val b = withContext(Dispatchers.IO) { Img.decode(f, 2400) } ?: return emptyList()
+        if (arabic(c)) return withContext(Dispatchers.Default) { ArabicOcr.lines(c, b) }
         val res = recognizer.process(InputImage.fromBitmap(b, 0)).await()
         return res.textBlocks.flatMap { blk ->
             blk.lines.mapNotNull { ln ->

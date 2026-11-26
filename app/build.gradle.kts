@@ -54,6 +54,10 @@ dependencies {
 
     // PDF password protection
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+
+    // Arabic text recognition (Tesseract) and on-device AI (ONNX Runtime)
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Google ML Kit: document scanner (camera, edge detection, crop, filters), QR scanner, OCR, translation

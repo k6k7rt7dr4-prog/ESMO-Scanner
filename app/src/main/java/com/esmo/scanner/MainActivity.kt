@@ -123,6 +123,11 @@ object Prefs {
     fun lastFilter(c: Context): Filter =
         runCatching { Filter.valueOf(c.getSharedPreferences("esmo", 0).getString("filter", "ORIGINAL")!!) }.getOrDefault(Filter.ORIGINAL)
     fun setLastFilter(c: Context, f: Filter) = c.getSharedPreferences("esmo", 0).edit().putString("filter", f.name).apply()
+
+    /** Text recognition language: "latin" (ML Kit) or "ar" (Tesseract Arabic+English). Defaults to Arabic on Arabic phones. */
+    fun ocrLang(c: Context): String = c.getSharedPreferences("esmo", 0).getString("ocr", null)
+        ?: if (c.resources.configuration.locales[0].language == "ar") "ar" else "latin"
+    fun setOcrLang(c: Context, v: String) = c.getSharedPreferences("esmo", 0).edit().putString("ocr", v).apply()
 }
 
 val AUTH = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -151,6 +156,7 @@ class MainActivity : AppCompatActivity() {
         Store.init(this)
         Cv.init()
         Locks.init(this)
+        AiShadow.init(this)
         val act = this
         setContent {
             EsmoTheme {

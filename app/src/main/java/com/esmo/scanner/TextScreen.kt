@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +61,29 @@ fun TextScreen(id: String, initial: String?, a: Actions) {
         Share.files(ctx, listOf(f), "text/plain")
     }
 
+    /** Re-runs text recognition on the whole document with the chosen language. */
+    fun rescan(lang: String) {
+        val doc = d ?: return
+        scope.launch {
+            try {
+                if (lang == "ar" && !ArabicOcr.ready(ctx)) {
+                    Busy.msg = ctx.getString(R.string.busy_download, 0)
+                    withContext(Dispatchers.IO) { ArabicOcr.download(ctx) { p -> Busy.msg = ctx.getString(R.string.busy_download, p) } }
+                }
+                Prefs.setOcrLang(ctx, lang)
+                Busy.msg = ctx.getString(R.string.busy_ocr)
+                val r = Ocr.doc(ctx, doc)
+                text = r
+                doc.ocr = r
+                withContext(Dispatchers.IO) { Store.save(doc, false) }
+            } catch (e: Exception) {
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+            } finally {
+                Busy.msg = null
+            }
+        }
+    }
+
     fun translate() {
         if (text.isBlank()) return
         scope.launch {
@@ -95,6 +119,11 @@ fun TextScreen(id: String, initial: String?, a: Actions) {
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (d != null && initial == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.rescan_as), style = MaterialTheme.typography.labelLarge)
+                AssistChip(onClick = { rescan("latin") }, label = { Text(stringResource(R.string.ocr_latin)) })
+                AssistChip(onClick = { rescan("ar") }, label = { Text(stringResource(R.string.ocr_arabic)) })
+            }
             OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 220.dp), label = { Text(stringResource(R.string.edit_text_hint)) })
             if (text.isBlank()) Text(
                 stringResource(R.string.no_text_found),

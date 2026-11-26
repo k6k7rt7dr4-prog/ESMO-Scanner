@@ -147,7 +147,7 @@
     <string name="extracted_text">النص المستخرج</string>
     <string name="text_saved">تم حفظ النص مع المستند (قابل للبحث)</string>
     <string name="edit_text_hint">يمكنك تعديل النص</string>
-    <string name="no_text_found">لم يُعثر على نص. ملاحظة: التعرف على النص يدعم الحروف اللاتينية (الإنجليزية، الفرنسية، الألمانية…).</string>
+    <string name="no_text_found">لم يُعثر على نص. للعربي، اختار «عربي + إنجليزي» فوق أو من الإعدادات.</string>
     <string name="txt_file">ملف TXT</string>
     <string name="read_aloud">قراءة بصوت</string>
     <string name="stop">إيقاف</string>
@@ -227,6 +227,16 @@
     <string name="busy_convert">جاري التحويل…</string>
     <string name="convert_note">Word وExcel بيستخدموا التعرف على النص فيبقى النص قابل للتعديل. PowerPoint بيحط كل صفحة في شريحة.</string>
     <string name="word_with_images">إضافة صور الصفحات في Word كمان</string>
+    <string name="f_ai_shadow">إزالة الظل بالذكاء الاصطناعي</string>
+    <string name="ai_download_msg">إزالة الظل بالذكاء الاصطناعي بتشتغل على موبايلك من غير نت، بعد تحميل الموديل مرة واحدة (حوالي 120 ميجا، يُفضّل على Wi-Fi). أبطأ من الفلتر العادي: كام ثانية للصفحة.</string>
+    <string name="download">تحميل</string>
+    <string name="busy_download">جاري التحميل… %1$d%%</string>
+    <string name="err_download">فشل التحميل: %1$s</string>
+    <string name="ocr_language">لغة التعرف على النص</string>
+    <string name="ocr_latin">إنجليزي / لاتيني</string>
+    <string name="ocr_arabic">عربي + إنجليزي</string>
+    <string name="ocr_arabic_note">العربي محتاج تحميل بيانات اللغة مرة واحدة (حوالي 15 ميجا)، وبعدها بيشتغل من غير نت.</string>
+    <string name="rescan_as">إعادة القراءة كـ:</string>
     <string-array name="features">
         <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
         <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>
@@ -254,6 +264,8 @@
         <item>وضع جواز السفر</item>
         <item>ترتيب الصفحات بالسحب</item>
         <item>قص يدوي بعدسة مكبرة، والصورة الأصلية محفوظة دائمًا</item>
+        <item>التعرف على النص العربي والإنجليزي</item>
+        <item>إزالة الظل بالذكاء الاصطناعي على الجهاز</item>
         <item>إنجليزي وعربي</item>
     </string-array>
 </resources>

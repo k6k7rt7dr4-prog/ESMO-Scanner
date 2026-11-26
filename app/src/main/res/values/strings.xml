@@ -148,7 +148,7 @@ Tap “Scan” to capture your first one.</string>
     <string name="extracted_text">Extracted text</string>
     <string name="text_saved">Text saved with the document (searchable)</string>
     <string name="edit_text_hint">You can edit the text</string>
-    <string name="no_text_found">No text found. Note: text recognition supports Latin script (English, French, German…).</string>
+    <string name="no_text_found">No text found. For Arabic, choose “Arabic + English” above or in Settings.</string>
     <string name="txt_file">TXT file</string>
     <string name="read_aloud">Read aloud</string>
     <string name="stop">Stop</string>
@@ -228,6 +228,16 @@ Tap “Scan” to capture your first one.</string>
     <string name="busy_convert">Converting…</string>
     <string name="convert_note">Word and Excel use text recognition: the text becomes editable. PowerPoint puts each page on a slide.</string>
     <string name="word_with_images">Also include page images in Word</string>
+    <string name="f_ai_shadow">AI shadow removal</string>
+    <string name="ai_download_msg">AI shadow removal runs on your phone with no internet after a one-time download of the AI model (about 120 MB, Wi-Fi recommended). It is slower than the normal filter: a few seconds per page.</string>
+    <string name="download">Download</string>
+    <string name="busy_download">Downloading… %1$d%%</string>
+    <string name="err_download">Download failed: %1$s</string>
+    <string name="ocr_language">Text recognition language</string>
+    <string name="ocr_latin">English / Latin</string>
+    <string name="ocr_arabic">Arabic + English</string>
+    <string name="ocr_arabic_note">Arabic needs a one-time download of the language data (about 15 MB). After that it works offline.</string>
+    <string name="rescan_as">Re-read as:</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>
@@ -255,6 +265,8 @@ Tap “Scan” to capture your first one.</string>
         <item>Passport mode</item>
         <item>Drag to reorder pages</item>
         <item>Manual crop with magnifier, original photo always kept</item>
+        <item>Arabic and English text recognition</item>
+        <item>AI shadow removal (on-device)</item>
         <item>English and Arabic</item>
     </string-array>
     <color name="ic_bg">#111111</color>

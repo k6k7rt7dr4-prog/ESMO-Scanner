@@ -66,8 +66,10 @@ fun EditScreen(id: String, page: String, a: Actions) {
         }
     }
 
+    var aiReady by remember { mutableStateOf(AiShadow.ready()) }
+    var askAi by remember { mutableStateOf(false) }
     // Small copy of the page rendered with every filter, for the filter strip.
-    val thumbs by produceState<Map<Filter, ImageBitmap>>(emptyMap(), base) {
+    val thumbs by produceState<Map<Filter, ImageBitmap>>(emptyMap(), base, aiReady) {
         val b = base ?: return@produceState
         val small = withContext(Dispatchers.Default) {
             val sc = 220f / maxOf(b.width, b.height)
@@ -75,6 +77,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
         }
         val m = mutableMapOf<Filter, ImageBitmap>()
         for (f in Filter.entries) {
+            if (f == Filter.AI_SHADOW && !aiReady) continue
             m[f] = withContext(Dispatchers.Default) { Cv.apply(small, f, f.defaultStrength).asImageBitmap() }
             value = m.toMap()
         }
@@ -142,7 +145,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
         scope.launch {
             Busy.msg = ctx.getString(R.string.busy_ocr)
             try {
-                val t = Ocr.file(file)
+                val t = Ocr.file(ctx, file)
                 a.go(Scr.TextS(d.id, t))
             } catch (e: Exception) {
                 toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
@@ -195,7 +198,9 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 items(Filter.entries) { f ->
                     val sel = filter == f
                     Column(
-                        Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).clickable { filter = f },
+                        Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                            if (f == Filter.AI_SHADOW && !aiReady) askAi = true else filter = f
+                        },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
@@ -209,6 +214,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
                         ) {
                             val t = thumbs[f]
                             if (t != null) Image(t, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else if (f == Filter.AI_SHADOW && !aiReady) Icon(Icons.Filled.CloudDownload, null, tint = MaterialTheme.colorScheme.primary)
                             else CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         }
                         Text(
@@ -229,6 +235,30 @@ fun EditScreen(id: String, page: String, a: Actions) {
             }
         }
     }
+    if (askAi) AlertDialog(
+        onDismissRequest = { askAi = false },
+        icon = { Icon(Icons.Filled.AutoAwesome, null) },
+        title = { Text(stringResource(R.string.f_ai_shadow)) },
+        text = { Text(stringResource(R.string.ai_download_msg)) },
+        confirmButton = {
+            TextButton(onClick = {
+                askAi = false
+                scope.launch {
+                    try {
+                        Busy.msg = ctx.getString(R.string.busy_download, 0)
+                        withContext(Dispatchers.IO) { AiShadow.download { p -> Busy.msg = ctx.getString(R.string.busy_download, p) } }
+                        aiReady = true
+                        filter = Filter.AI_SHADOW
+                    } catch (e: Exception) {
+                        toast(ctx, ctx.getString(R.string.err_download, e.message ?: ""))
+                    } finally {
+                        Busy.msg = null
+                    }
+                }
+            }) { Text(stringResource(R.string.download)) }
+        },
+        dismissButton = { TextButton(onClick = { askAi = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     if (askSplit) AlertDialog(
         onDismissRequest = { askSplit = false },
         title = { Text(stringResource(R.string.split_book)) },

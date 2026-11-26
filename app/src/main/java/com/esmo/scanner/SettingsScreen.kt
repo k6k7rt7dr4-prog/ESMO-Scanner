@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(act: FragmentActivity, a: Actions) {
@@ -28,6 +29,28 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
     val stats = remember(rev) { Store.all().size to Store.sizeBytes() }
     // "" = follow the phone's language
     var lang by remember { mutableStateOf(AppCompatDelegate.getApplicationLocales().toLanguageTags()) }
+    var ocr by remember { mutableStateOf(Prefs.ocrLang(ctx)) }
+    val scope = rememberCoroutineScope()
+
+    fun setOcr(v: String) {
+        if (v == "ar" && !ArabicOcr.ready(ctx)) {
+            scope.launch {
+                try {
+                    Busy.msg = ctx.getString(R.string.busy_download, 0)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        ArabicOcr.download(ctx) { p -> Busy.msg = ctx.getString(R.string.busy_download, p) }
+                    }
+                    Prefs.setOcrLang(ctx, "ar"); ocr = "ar"
+                } catch (e: Exception) {
+                    toast(ctx, ctx.getString(R.string.err_download, e.message ?: ""))
+                } finally {
+                    Busy.msg = null
+                }
+            }
+        } else {
+            Prefs.setOcrLang(ctx, v); ocr = v
+        }
+    }
 
     fun setLang(tag: String) {
         lang = tag
@@ -61,6 +84,24 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
                         FilterChip(lang.startsWith("en"), { setLang("en") }, label = { Text("English") })
                         FilterChip(lang.startsWith("ar"), { setLang("ar") }, label = { Text("العربية") })
                     }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.TextFields, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.ocr_language), fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(ocr == "latin", { setOcr("latin") }, label = { Text(stringResource(R.string.ocr_latin)) })
+                        FilterChip(ocr == "ar", { setOcr("ar") }, label = { Text(stringResource(R.string.ocr_arabic)) })
+                    }
+                    Text(
+                        stringResource(R.string.ocr_arabic_note), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
             }
             Card(Modifier.fillMaxWidth()) {
