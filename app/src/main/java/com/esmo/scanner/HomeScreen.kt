@@ -1,10 +1,11 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.esmo.scanner
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,6 +22,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,14 +75,28 @@ fun fmtDate(t: Long): String = SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getD
 
 @Composable
 fun HomeScreen(a: Actions) {
+    val ctx = LocalContext.current
+    val act = ctx as FragmentActivity
+    val scope = rememberCoroutineScope()
     val rev = Store.rev
     var q by remember { mutableStateOf("") }
     var folder by remember { mutableStateOf("__all") }
     val docs = remember(rev) { Store.all() }
     val folders = remember(rev) { Store.folders() }
-    val shown = docs.filter { d ->
-        (folder == "__all" || (folder == "__fav" && d.fav) || d.folder == folder) &&
-            (q.isBlank() || d.name.contains(q, true) || d.ocr.contains(q, true))
+    val lockedFolders = Locks.folders
+    fun folderOpen(f: String) = f.isBlank() || f !in lockedFolders || f in Locks.openFolders
+    val folderLockedView = folder != "__all" && folder != "__fav" && !folderOpen(folder)
+    val shown = if (folderLockedView) emptyList() else docs.filter { d ->
+        folderOpen(d.folder) &&
+            (folder == "__all" || (folder == "__fav" && d.fav) || d.folder == folder) &&
+            (q.isBlank() || d.name.contains(q, true) || (!d.locked && d.ocr.contains(q, true)))
+    }
+    val sel = remember { mutableStateListOf<String>() }
+    var dialog by remember { mutableStateOf("") }
+
+    fun openDoc(d: Doc) {
+        if (d.locked && d.id !in Locks.openDocs) authenticate(act) { Locks.openDocs.add(d.id); a.go(Scr.DocS(d.id)) }
+        else a.go(Scr.DocS(d.id))
     }
 
     val tools = listOf(
@@ -89,21 +107,34 @@ fun HomeScreen(a: Actions) {
         Tool(Icons.Filled.TextFields, stringResource(R.string.t_ocr)) { a.scan(null, ScanMode.OCR) },
         Tool(Icons.Filled.Collections, stringResource(R.string.t_images)) { a.pickImages(null) },
         Tool(Icons.Filled.PictureAsPdf, stringResource(R.string.t_pdf)) { a.pickPdf() },
+        Tool(Icons.Filled.MergeType, stringResource(R.string.t_merge_pdfs)) { a.mergePdfs() },
         Tool(Icons.Filled.QrCodeScanner, stringResource(R.string.t_qr)) { a.qr() },
     )
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("ESMO-Scanner", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = a.qr) { Icon(Icons.Filled.QrCodeScanner, "QR") }
-                    IconButton(onClick = { a.go(Scr.Settings) }) { Icon(Icons.Filled.Settings, stringResource(R.string.settings)) }
-                },
-            )
+            if (sel.isNotEmpty()) {
+                TopAppBar(
+                    navigationIcon = { IconButton(onClick = { sel.clear() }) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) } },
+                    title = { Text(stringResource(R.string.n_selected, sel.size)) },
+                    actions = {
+                        IconButton(onClick = { sel.clear(); sel.addAll(shown.map { it.id }) }) { Icon(Icons.Filled.SelectAll, stringResource(R.string.select_all)) }
+                        IconButton(onClick = { dialog = "merge" }, enabled = sel.size >= 2) { Icon(Icons.Filled.MergeType, stringResource(R.string.merge)) }
+                        IconButton(onClick = { dialog = "delete" }) { Icon(Icons.Filled.Delete, stringResource(R.string.delete)) }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("ESMO-Scanner", fontWeight = FontWeight.Bold) },
+                    actions = {
+                        IconButton(onClick = a.qr) { Icon(Icons.Filled.QrCodeScanner, "QR") }
+                        IconButton(onClick = { a.go(Scr.Settings) }) { Icon(Icons.Filled.Settings, stringResource(R.string.settings)) }
+                    },
+                )
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (sel.isEmpty()) ExtendedFloatingActionButton(
                 onClick = { a.go(Scr.Batch()) },
                 icon = { Icon(Icons.Filled.CameraAlt, null) },
                 text = { Text(stringResource(R.string.scan)) },
@@ -122,7 +153,7 @@ fun HomeScreen(a: Actions) {
                     shape = RoundedCornerShape(28.dp),
                 )
             }
-            item {
+            if (sel.isEmpty()) item {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Column(Modifier.padding(vertical = 4.dp)) {
                         tools.chunked(4).forEach { row ->
@@ -135,26 +166,46 @@ fun HomeScreen(a: Actions) {
                 }
             }
             item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item { FilterChip(folder == "__all", { folder = "__all" }, label = { Text(stringResource(R.string.all_n, docs.size)) }) }
-                    item {
-                        FilterChip(
-                            folder == "__fav", { folder = "__fav" }, label = { Text(stringResource(R.string.favorites)) },
-                            leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(18.dp)) },
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(
+                        Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item { FilterChip(folder == "__all", { folder = "__all" }, label = { Text(stringResource(R.string.all_n, docs.count { folderOpen(it.folder) })) }) }
+                        item {
+                            FilterChip(
+                                folder == "__fav", { folder = "__fav" }, label = { Text(stringResource(R.string.favorites)) },
+                                leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(18.dp)) },
+                            )
+                        }
+                        items(folders) { f ->
+                            FilterChip(
+                                folder == f, { folder = f }, label = { Text(f) },
+                                leadingIcon = { Icon(if (f in lockedFolders) Icons.Filled.Lock else Icons.Filled.Folder, null, Modifier.size(18.dp)) },
+                            )
+                        }
                     }
-                    items(folders) { f ->
-                        FilterChip(
-                            folder == f, { folder = f }, label = { Text(f) },
-                            leadingIcon = { Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)) },
-                        )
+                    if (folder != "__all" && folder != "__fav") {
+                        val locked = folder in lockedFolders
+                        IconButton(onClick = {
+                            if (!canAuth(ctx)) { toast(ctx, ctx.getString(R.string.enable_screen_lock)); return@IconButton }
+                            val f = folder
+                            authenticate(act) { Locks.setFolder(ctx, f, !locked); if (locked) Locks.openFolders.add(f) }
+                        }) { Icon(if (locked) Icons.Filled.LockOpen else Icons.Filled.Lock, stringResource(if (locked) R.string.unlock_folder else R.string.lock_folder)) }
                     }
                 }
             }
-            if (shown.isEmpty()) item {
+            if (folderLockedView) item {
+                Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.Lock, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.folder_locked))
+                    Spacer(Modifier.height(12.dp))
+                    val f = folder
+                    Button(onClick = { authenticate(act) { Locks.openFolders.add(f) } }) { Text(stringResource(R.string.unlock)) }
+                }
+            } else if (shown.isEmpty()) item {
                 Column(
                     Modifier.fillMaxWidth().padding(48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -162,26 +213,120 @@ fun HomeScreen(a: Actions) {
                     Icon(Icons.Filled.DocumentScanner, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        if (docs.isEmpty()) stringResource(R.string.empty_docs)
-                        else stringResource(R.string.no_results),
+                        if (docs.isEmpty()) stringResource(R.string.empty_docs) else stringResource(R.string.no_results),
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            items(shown, key = { it.id }) { d -> DocRow(d, { a.go(Scr.DocS(d.id)) }) { d.fav = !d.fav; Store.save(d, false) } }
+            items(shown, key = { it.id }) { d ->
+                DocRow(
+                    d, selected = d.id in sel, selecting = sel.isNotEmpty(),
+                    onClick = { if (sel.isNotEmpty()) { if (d.id in sel) sel.remove(d.id) else sel.add(d.id) } else openDoc(d) },
+                    onLong = { if (d.id !in sel) sel.add(d.id) },
+                ) { d.fav = !d.fav; Store.save(d, false) }
+            }
         }
+    }
+
+    when (dialog) {
+        "merge" -> {
+            val order = remember { mutableStateListOf<String>().apply { addAll(sel) } }
+            val byId = remember(rev) { docs.associateBy { it.id } }
+            var name by remember { mutableStateOf(ctx.getString(R.string.name_merged, nowStamp())) }
+            var keep by remember { mutableStateOf(true) }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text(stringResource(R.string.merge_docs)) },
+                text = {
+                    Column {
+                        OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(stringResource(R.string.new_name)) })
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.merge_order), style = MaterialTheme.typography.labelLarge)
+                        LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                            items(order.size) { i ->
+                                val d = byId[order[i]]
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${i + 1}. ${d?.name ?: ""} (${d?.pages?.size ?: 0})", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    IconButton(onClick = { order.add(i - 1, order.removeAt(i)) }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, null) }
+                                    IconButton(onClick = { order.add(i + 1, order.removeAt(i)) }, enabled = i < order.lastIndex) { Icon(Icons.Filled.KeyboardArrowDown, null) }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(keep, { keep = true }); Text(stringResource(R.string.merge_keep))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(!keep, { keep = false }); Text(stringResource(R.string.merge_delete))
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dialog = ""
+                        val ids = order.toList()
+                        val k = keep
+                        val nm = name.ifBlank { ctx.getString(R.string.name_merged, nowStamp()) }
+                        scope.launch {
+                            Busy.msg = ctx.getString(R.string.busy_merge)
+                            try {
+                                val nd = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    val out = Store.create(nm)
+                                    val srcs = ids.mapNotNull { Store.load(it) }
+                                    srcs.forEach { s -> s.pages.forEach { p -> Store.copyPage(s, p, out) } }
+                                    out.ocr = srcs.joinToString("\n\n") { it.ocr }.trim()
+                                    Store.save(out)
+                                    if (!k) srcs.forEach { Store.delete(it) }
+                                    out
+                                }
+                                sel.clear()
+                                a.go(Scr.DocS(nd.id))
+                            } catch (e: Exception) {
+                                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                            } finally {
+                                Busy.msg = null
+                            }
+                        }
+                    }) { Text(stringResource(R.string.merge)) }
+                },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+        "delete" -> AlertDialog(
+            onDismissRequest = { dialog = "" },
+            title = { Text(stringResource(R.string.delete_n_q, sel.size)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    sel.mapNotNull { Store.load(it) }.forEach { Store.delete(it) }
+                    sel.clear(); dialog = ""
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
 @Composable
-fun DocRow(d: Doc, onClick: () -> Unit, onFav: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)) {
+fun DocRow(d: Doc, selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLong: () -> Unit, onFav: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(CardDefaults.shape).combinedClickable(onClick = onClick, onLongClick = onLong),
+        colors = if (selected) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors(),
+    ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(
-                d.pages.firstOrNull()?.let { Store.file(d, it) }, 220,
-                Modifier.size(width = 60.dp, height = 80.dp).clip(RoundedCornerShape(8.dp)),
-            )
+            if (selecting) Checkbox(selected, { onClick() })
+            if (d.locked) {
+                Box(
+                    Modifier.size(width = 60.dp, height = 80.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary) }
+            } else {
+                Thumb(
+                    d.pages.firstOrNull()?.let { Store.file(d, it) }, 220,
+                    Modifier.size(width = 60.dp, height = 80.dp).clip(RoundedCornerShape(8.dp)),
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(d.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -190,15 +335,15 @@ fun DocRow(d: Doc, onClick: () -> Unit, onFav: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (d.folder.isNotBlank()) Text(d.folder, style = MaterialTheme.typography.labelSmall)
-                if (d.ocr.isNotBlank()) Text(
+                if (d.ocr.isNotBlank() && !d.locked) Text(
                     stringResource(R.string.has_text), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            IconButton(onClick = onFav) {
+            if (!selecting) IconButton(onClick = onFav) {
                 Icon(
                     if (d.fav) Icons.Filled.Star else Icons.Filled.StarBorder, stringResource(R.string.favorite),
-                    tint = if (d.fav) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
+                    tint = if (d.fav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 )
             }
         }

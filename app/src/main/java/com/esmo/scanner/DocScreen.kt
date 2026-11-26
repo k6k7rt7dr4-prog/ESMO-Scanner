@@ -48,6 +48,8 @@ fun DocScreen(id: String, a: Actions) {
     }
     var menu by remember { mutableStateOf(false) }
     var reorder by remember { mutableStateOf(false) }
+    var compress by remember { mutableStateOf(false) }
+    var fileReady by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var dialog by remember { mutableStateOf("") }
 
     fun work(msg: String, block: suspend () -> Unit) {
@@ -135,6 +137,35 @@ fun DocScreen(id: String, a: Actions) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.merge_here)) }, leadingIcon = { Icon(Icons.Filled.MergeType, null) },
                                 onClick = { menu = false; dialog = "merge" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.convert_office)) }, leadingIcon = { Icon(Icons.Filled.Description, null) },
+                                onClick = { menu = false; dialog = "convert" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.split_pdf)) }, leadingIcon = { Icon(Icons.Filled.CallSplit, null) },
+                                onClick = { menu = false; dialog = "split" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.compress_pdf)) }, leadingIcon = { Icon(Icons.Filled.Compress, null) },
+                                onClick = { menu = false; compress = true; dialog = "export" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (d.locked) R.string.unlock_doc else R.string.lock_doc)) },
+                                leadingIcon = { Icon(if (d.locked) Icons.Filled.LockOpen else Icons.Filled.Lock, null) },
+                                onClick = {
+                                    menu = false
+                                    if (!d.locked && !canAuth(ctx)) {
+                                        toast(ctx, ctx.getString(R.string.enable_screen_lock))
+                                    } else {
+                                        authenticate(ctx as androidx.fragment.app.FragmentActivity) {
+                                            d.locked = !d.locked
+                                            if (d.locked) Locks.openDocs.add(d.id)
+                                            Store.save(d, false)
+                                            toast(ctx, ctx.getString(if (d.locked) R.string.doc_locked else R.string.doc_unlocked))
+                                        }
+                                    }
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.delete_doc)) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
@@ -293,13 +324,19 @@ fun DocScreen(id: String, a: Actions) {
         )
 
         "export" -> {
-            var q by remember { mutableStateOf(Pdf.Q.MID) }
+            var q by remember { mutableStateOf(if (compress) Pdf.Q.LOW else Pdf.Q.MID) }
             var a4 by remember { mutableStateOf(true) }
             var wm by remember { mutableStateOf("") }
+            var pw by remember { mutableStateOf("") }
             fun run(action: String) {
                 dialog = ""
+                compress = false
                 work(ctx.getString(R.string.busy_pdf)) {
-                    val f = withContext(Dispatchers.IO) { Pdf.export(ctx, d, q, a4, wm) }
+                    val f = withContext(Dispatchers.IO) {
+                        val plain = Pdf.export(ctx, d, q, a4, wm)
+                        if (pw.isNotBlank()) Pdf.protect(ctx, plain, pw) else plain
+                    }
+                    toast(ctx, ctx.getString(R.string.pdf_size, Pdf.sizeLabel(f)))
                     when (action) {
                         "share" -> Share.files(ctx, listOf(f), "application/pdf")
                         "save" -> {
@@ -329,6 +366,12 @@ fun DocScreen(id: String, a: Actions) {
                             label = { Text(stringResource(R.string.watermark_hint)) },
                             leadingIcon = { Icon(Icons.Filled.WaterDrop, null) },
                         )
+                        OutlinedTextField(
+                            pw, { pw = it }, singleLine = true,
+                            label = { Text(stringResource(R.string.pdf_password_hint)) },
+                            leadingIcon = { Icon(Icons.Filled.Password, null) },
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Button(onClick = { run("share") }) { Text(stringResource(R.string.share)) }
                             OutlinedButton(onClick = { run("save") }) { Text(stringResource(R.string.save)) }
@@ -336,10 +379,145 @@ fun DocScreen(id: String, a: Actions) {
                         }
                     }
                 },
+                confirmButton = { TextButton(onClick = { dialog = ""; compress = false }) { Text(stringResource(R.string.close)) } },
+            )
+        }
+
+        "split" -> {
+            var mode by remember { mutableStateOf("each") }
+            var ranges by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text(stringResource(R.string.split_pdf)) },
+                text = {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(mode == "each", { mode = "each" }); Text(stringResource(R.string.split_each))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(mode == "ranges", { mode = "ranges" }); Text(stringResource(R.string.split_ranges))
+                        }
+                        if (mode == "ranges") OutlinedTextField(
+                            ranges, { ranges = it }, singleLine = true,
+                            placeholder = { Text("1-3, 4, 5-${d.pages.size}") },
+                            supportingText = { Text(stringResource(R.string.split_ranges_hint, d.pages.size)) },
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val groups: List<IntRange>? = if (mode == "each") (1..d.pages.size).map { it..it } else parseRanges(ranges, d.pages.size)
+                        if (groups.isNullOrEmpty()) { toast(ctx, ctx.getString(R.string.split_bad_ranges)); return@TextButton }
+                        dialog = ""
+                        work(ctx.getString(R.string.busy_extract)) {
+                            withContext(Dispatchers.IO) {
+                                for (g in groups) {
+                                    val label = if (g.first == g.last) "${g.first}" else "${g.first}-${g.last}"
+                                    val x = Store.create("${d.name} ($label)", d.folder)
+                                    for (i in g) Store.copyPage(d, d.pages[i - 1], x)
+                                    Store.save(x)
+                                }
+                            }
+                            toast(ctx, ctx.getString(R.string.split_done, groups.size))
+                        }
+                    }) { Text(stringResource(R.string.split)) }
+                },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+
+        "convert" -> {
+            var withImages by remember { mutableStateOf(false) }
+            fun convert(kind: String) {
+                dialog = ""
+                work(ctx.getString(R.string.busy_convert)) {
+                    val f = withContext(Dispatchers.IO) {
+                        val out = java.io.File(Pdf.exportDir(ctx), Pdf.safe(d.name) + "." + kind)
+                        val files = Store.files(d)
+                        fun pic(f: java.io.File): Office.Pic {
+                            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            android.graphics.BitmapFactory.decodeFile(f.path, o)
+                            return Office.Pic(f.readBytes(), o.outWidth.coerceAtLeast(1), o.outHeight.coerceAtLeast(1))
+                        }
+                        when (kind) {
+                            "docx" -> {
+                                val pages = files.mapIndexed { i, f ->
+                                    Busy.msg = ctx.getString(R.string.busy_ocr_page, i + 1, files.size)
+                                    Office.Page(Ocr.rows(Ocr.lines(ctx, f)).map { it.joinToString("    ") }, if (withImages) pic(f) else null)
+                                }
+                                ctx.assets.open("template.docx").use { t -> out.outputStream().use { Office.docx(t, pages, it) } }
+                            }
+                            "xlsx" -> {
+                                val sheets = files.mapIndexed { i, f ->
+                                    Busy.msg = ctx.getString(R.string.busy_ocr_page, i + 1, files.size)
+                                    ctx.getString(R.string.page_n, i + 1) to Ocr.rows(Ocr.lines(ctx, f))
+                                }
+                                out.outputStream().use { Office.xlsx(sheets, it) }
+                            }
+                            else -> ctx.assets.open("template.pptx").use { t -> out.outputStream().use { Office.pptx(t, files.map { pic(it) }, it) } }
+                        }
+                        out
+                    }
+                    fileReady = f to when (kind) {
+                        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        else -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    }
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text(stringResource(R.string.convert_office)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.convert_note), style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = { convert("docx") }, Modifier.fillMaxWidth()) { Text("Word (.docx)") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(withImages, { withImages = it }); Text(stringResource(R.string.word_with_images))
+                        }
+                        Button(onClick = { convert("xlsx") }, Modifier.fillMaxWidth()) { Text("Excel (.xlsx)") }
+                        Button(onClick = { convert("pptx") }, Modifier.fillMaxWidth()) { Text("PowerPoint (.pptx)") }
+                    }
+                },
                 confirmButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.close)) } },
             )
         }
     }
+
+    fileReady?.let { (f, mime) ->
+        AlertDialog(
+            onDismissRequest = { fileReady = null },
+            icon = { Icon(Icons.Filled.Description, null) },
+            title = { Text(f.name) },
+            text = { Text(Pdf.sizeLabel(f)) },
+            confirmButton = { TextButton(onClick = { Share.files(ctx, listOf(f), mime) }) { Text(stringResource(R.string.share)) } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        val ok = Share.saveToMedia(ctx, f, f.name, mime, false)
+                        toast(ctx, ctx.getString(if (ok) R.string.saved_downloads else R.string.save_failed))
+                    }) { Text(stringResource(R.string.save)) }
+                    TextButton(onClick = { fileReady = null }) { Text(stringResource(R.string.close)) }
+                }
+            },
+        )
+    }
+}
+
+/** Parses "1-3, 5, 7-9" into page ranges (1-based). Returns null if anything is invalid. */
+fun parseRanges(s: String, max: Int): List<IntRange>? {
+    val out = ArrayList<IntRange>()
+    for (part in s.split(',', '،', ';').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val bits = part.split('-', '–').map { it.trim().toIntOrNull() ?: return null }
+        val r = when (bits.size) {
+            1 -> bits[0]..bits[0]
+            2 -> bits[0]..bits[1]
+            else -> return null
+        }
+        if (r.first < 1 || r.last > max || r.first > r.last) return null
+        out.add(r)
+    }
+    return out
 }
 
 /** Long-press and drag a row to move the page; the new order is saved when the drag ends. */

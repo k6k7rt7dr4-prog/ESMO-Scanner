@@ -42,6 +42,44 @@ object Ocr {
         return sb.toString().trim()
     }
 
+    /** A recognised line of text and its box on the page (pixels). */
+    class Line(val text: String, val l: Int, val t: Int, val r: Int, val b: Int)
+
+    suspend fun lines(c: android.content.Context, f: File): List<Line> {
+        val b = withContext(Dispatchers.IO) { Img.decode(f, 2400) } ?: return emptyList()
+        val res = recognizer.process(InputImage.fromBitmap(b, 0)).await()
+        return res.textBlocks.flatMap { blk ->
+            blk.lines.mapNotNull { ln ->
+                val r = ln.boundingBox ?: return@mapNotNull null
+                Line(ln.text, r.left, r.top, r.right, r.bottom)
+            }
+        }
+    }
+
+    /**
+     * Groups lines into table rows by vertical overlap, then orders each row by x
+     * (right-to-left when the row is Arabic). Used for Excel tables and Word paragraphs.
+     */
+    fun rows(lines: List<Line>): List<List<String>> {
+        val sorted = lines.sortedBy { (it.t + it.b) / 2 }
+        val rows = ArrayList<MutableList<Line>>()
+        for (ln in sorted) {
+            val cy = (ln.t + ln.b) / 2
+            val row = rows.lastOrNull()
+            if (row != null) {
+                val top = row.minOf { it.t }
+                val bot = row.maxOf { it.b }
+                val h = minOf(ln.b - ln.t, bot - top).coerceAtLeast(1)
+                if (cy in top..bot || minOf(ln.b, bot) - maxOf(ln.t, top) > h / 2) { row.add(ln); continue }
+            }
+            rows.add(mutableListOf(ln))
+        }
+        return rows.map { r ->
+            val rtl = r.joinToString("") { it.text }.any { it in '\u0600'..'\u06FF' }
+            (if (rtl) r.sortedByDescending { it.r } else r.sortedBy { it.l }).map { it.text }
+        }
+    }
+
     /** On-device translation; the language model downloads once (needs internet the first time). */
     suspend fun translate(text: String, src: String, tgt: String): String {
         val t = Translation.getClient(

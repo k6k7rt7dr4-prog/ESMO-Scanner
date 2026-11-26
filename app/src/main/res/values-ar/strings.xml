@@ -194,6 +194,39 @@
     <string name="done">تم</string>
     <string name="reorder">ترتيب الصفحات</string>
     <string name="reorder_hint">اضغط مطولاً على الصفحة واسحبها لمكانها الجديد</string>
+    <string name="t_merge_pdfs">دمج ملفات PDF</string>
+    <string name="n_selected">تم تحديد %1$d</string>
+    <string name="select_all">تحديد الكل</string>
+    <string name="merge">دمج</string>
+    <string name="merge_docs">دمج المستندات</string>
+    <string name="new_name">اسم الملف المدموج</string>
+    <string name="merge_order">الترتيب</string>
+    <string name="merge_keep">دمج والاحتفاظ بالأصل</string>
+    <string name="merge_delete">دمج وحذف الأصل</string>
+    <string name="name_merged">مدموج %1$s</string>
+    <string name="delete_n_q">حذف %1$d مستند؟</string>
+    <string name="lock_folder">قفل المجلد</string>
+    <string name="unlock_folder">فتح قفل المجلد</string>
+    <string name="folder_locked">هذا المجلد مقفول</string>
+    <string name="err_pdf_protected">ملف PDF محمي بكلمة سر ولا يمكن فتحه</string>
+    <string name="convert_office">تحويل إلى Word / Excel / PowerPoint</string>
+    <string name="split_pdf">تقسيم</string>
+    <string name="compress_pdf">ضغط PDF</string>
+    <string name="lock_doc">قفل المستند</string>
+    <string name="unlock_doc">إزالة القفل</string>
+    <string name="doc_locked">تم قفل المستند</string>
+    <string name="doc_unlocked">تمت إزالة القفل</string>
+    <string name="pdf_size">ملف PDF جاهز (%1$s)</string>
+    <string name="pdf_password_hint">كلمة سر (اختياري)</string>
+    <string name="split_each">كل صفحة في ملف لوحدها</string>
+    <string name="split_ranges">حسب مدى الصفحات</string>
+    <string name="split_ranges_hint">مثال: 1-3, 4, 5-%1$d</string>
+    <string name="split_bad_ranges">راجع أرقام الصفحات</string>
+    <string name="split">تقسيم</string>
+    <string name="split_done">تم إنشاء %1$d ملف</string>
+    <string name="busy_convert">جاري التحويل…</string>
+    <string name="convert_note">Word وExcel بيستخدموا التعرف على النص فيبقى النص قابل للتعديل. PowerPoint بيحط كل صفحة في شريحة.</string>
+    <string name="word_with_images">إضافة صور الصفحات في Word كمان</string>
     <string-array name="features">
         <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
         <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>
@@ -208,10 +241,19 @@
         <item>تصدير PDF بضغط ومقاس A4 وعلامة مائية</item>
         <item>توقيع إلكتروني</item>
         <item>استيراد صور وملفات PDF</item>
-        <item>دمج المستندات، استخراج الصفحات، مجلدات ومفضلة</item>
         <item>مشاركة، حفظ في المعرض والتنزيلات، طباعة</item>
         <item>قارئ QR والباركود</item>
         <item>قفل التطبيق بالبصمة</item>
+        <item>دمج المستندات وملفات PDF مع الاحتفاظ بالأصل أو حذفه</item>
+        <item>تقسيم PDF بالصفحات أو بالمدى، وضغط PDF</item>
+        <item>حماية PDF بكلمة سر</item>
+        <item>تحويل إلى Word وExcel وPowerPoint</item>
+        <item>قفل المستندات والمجلدات</item>
+        <item>الكتابة على المستند: قلم، تظليل، نص، ومسح ذكي</item>
+        <item>وضع الكتاب: فصل الصفحتين</item>
+        <item>وضع جواز السفر</item>
+        <item>ترتيب الصفحات بالسحب</item>
+        <item>قص يدوي بعدسة مكبرة، والصورة الأصلية محفوظة دائمًا</item>
         <item>إنجليزي وعربي</item>
     </string-array>
 </resources>

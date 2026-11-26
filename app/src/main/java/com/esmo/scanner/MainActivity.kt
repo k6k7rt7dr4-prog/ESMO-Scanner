@@ -95,7 +95,24 @@ class Actions(
     val pickImages: (String?) -> Unit,
     val pickPdf: () -> Unit,
     val qr: () -> Unit,
+    val mergePdfs: () -> Unit,
 )
+
+/** Locked documents and folders. Unlocking lasts until the app is closed. */
+object Locks {
+    var folders by mutableStateOf(setOf<String>())
+        private set
+    val openDocs = mutableStateListOf<String>()
+    val openFolders = mutableStateListOf<String>()
+    fun init(c: Context) {
+        folders = c.getSharedPreferences("esmo", 0).getStringSet("lockedFolders", emptySet())!!.toSet()
+    }
+    fun setFolder(c: Context, f: String, locked: Boolean) {
+        folders = if (locked) folders + f else folders - f
+        if (locked) openFolders.remove(f)
+        c.getSharedPreferences("esmo", 0).edit().putStringSet("lockedFolders", folders).apply()
+    }
+}
 
 fun toast(c: Context, m: String) = Toast.makeText(c, m, Toast.LENGTH_SHORT).show()
 fun nowStamp(): String = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(Date())
@@ -133,6 +150,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         Cv.init()
+        Locks.init(this)
         val act = this
         setContent {
             EsmoTheme {
@@ -273,6 +291,24 @@ fun MainApp(act: FragmentActivity) {
             }
         }
     }
+    val pdfsL = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { us ->
+        if (us.isNotEmpty()) scope.launch {
+            Busy.msg = ctx.getString(R.string.busy_import_pdf)
+            try {
+                val d = withContext(Dispatchers.IO) {
+                    val doc = Store.create(ctx.getString(R.string.name_merged, nowStamp()))
+                    us.forEach { Pdf.importInto(ctx, it, doc) }
+                    Store.save(doc)
+                    doc
+                }
+                go(Scr.DocS(d.id))
+            } catch (e: Exception) {
+                toast(ctx, ctx.getString(R.string.err_import, e.message ?: ""))
+            } finally {
+                Busy.msg = null
+            }
+        }
+    }
     val permL = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT < 29 &&
@@ -310,6 +346,7 @@ fun MainApp(act: FragmentActivity) {
     val actions = Actions(
         go = { go(it) }, back = { back() }, scan = { t, m -> scan(t, m) },
         pickImages = { pickImages(it) }, pickPdf = { pdfL.launch(arrayOf("application/pdf")) }, qr = { qr() },
+        mergePdfs = { pdfsL.launch(arrayOf("application/pdf")) },
     )
 
     BackHandler(enabled = stack.size > 1) { back() }

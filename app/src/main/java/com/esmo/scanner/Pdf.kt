@@ -73,11 +73,27 @@ object Pdf {
 
     /** PDF → images: every page becomes an editable scanned page. */
     fun import(c: Context, u: Uri): Doc {
-        val pfd = c.contentResolver.openFileDescriptor(u, "r") ?: throw Exception(c.getString(R.string.err_open_file))
         val name = displayName(c, u)?.removeSuffix(".pdf")?.removeSuffix(".PDF") ?: c.getString(R.string.imported_pdf)
         val d = Store.create(name)
+        try {
+            importInto(c, u, d)
+        } catch (e: Exception) {
+            Store.delete(d)
+            throw e
+        }
+        Store.save(d)
+        return d
+    }
+
+    /** Appends every page of the PDF at [u] to [d]. */
+    fun importInto(c: Context, u: Uri, d: Doc) {
+        val pfd = c.contentResolver.openFileDescriptor(u, "r") ?: throw Exception(c.getString(R.string.err_open_file))
         pfd.use { fd ->
-            val r = PdfRenderer(fd)
+            val r = try {
+                PdfRenderer(fd)
+            } catch (e: SecurityException) {
+                throw Exception(c.getString(R.string.err_pdf_protected))
+            }
             try {
                 for (i in 0 until r.pageCount) {
                     val p = r.openPage(i)
@@ -96,8 +112,26 @@ object Pdf {
                 r.close()
             }
         }
-        Store.save(d)
-        return d
+    }
+
+    /** Password-protects a PDF (AES-128). The same password opens and edits it. */
+    fun protect(c: Context, f: File, password: String): File {
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(c.applicationContext)
+        val out = File(f.parentFile, f.nameWithoutExtension + " (locked).pdf")
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(f).use { doc ->
+            val policy = com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy(
+                password, password, com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission(),
+            )
+            policy.encryptionKeyLength = 128
+            doc.protect(policy)
+            doc.save(out)
+        }
+        return out
+    }
+
+    fun sizeLabel(f: File): String {
+        val kb = f.length() / 1024.0
+        return if (kb < 1024) "%.0f KB".format(kb) else "%.1f MB".format(kb / 1024)
     }
 
     fun print(c: Context, f: File, name: String) {

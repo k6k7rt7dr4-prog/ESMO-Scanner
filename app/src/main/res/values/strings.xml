@@ -195,6 +195,39 @@ Tap “Scan” to capture your first one.</string>
     <string name="done">Done</string>
     <string name="reorder">Reorder pages</string>
     <string name="reorder_hint">Long-press a page and drag it to a new position</string>
+    <string name="t_merge_pdfs">Merge PDFs</string>
+    <string name="n_selected">%1$d selected</string>
+    <string name="select_all">Select all</string>
+    <string name="merge">Merge</string>
+    <string name="merge_docs">Merge documents</string>
+    <string name="new_name">Name of the merged file</string>
+    <string name="merge_order">Order</string>
+    <string name="merge_keep">Merge and keep the originals</string>
+    <string name="merge_delete">Merge and delete the originals</string>
+    <string name="name_merged">Merged %1$s</string>
+    <string name="delete_n_q">Delete %1$d documents?</string>
+    <string name="lock_folder">Lock folder</string>
+    <string name="unlock_folder">Unlock folder</string>
+    <string name="folder_locked">This folder is locked</string>
+    <string name="err_pdf_protected">This PDF is password-protected and can\'t be opened</string>
+    <string name="convert_office">Convert to Word / Excel / PowerPoint</string>
+    <string name="split_pdf">Split</string>
+    <string name="compress_pdf">Compress PDF</string>
+    <string name="lock_doc">Lock document</string>
+    <string name="unlock_doc">Remove lock</string>
+    <string name="doc_locked">Document locked</string>
+    <string name="doc_unlocked">Lock removed</string>
+    <string name="pdf_size">PDF ready (%1$s)</string>
+    <string name="pdf_password_hint">Password (optional)</string>
+    <string name="split_each">Every page as a separate file</string>
+    <string name="split_ranges">By page ranges</string>
+    <string name="split_ranges_hint">Example: 1-3, 4, 5-%1$d</string>
+    <string name="split_bad_ranges">Check the page numbers</string>
+    <string name="split">Split</string>
+    <string name="split_done">Created %1$d files</string>
+    <string name="busy_convert">Converting…</string>
+    <string name="convert_note">Word and Excel use text recognition: the text becomes editable. PowerPoint puts each page on a slide.</string>
+    <string name="word_with_images">Also include page images in Word</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>
@@ -209,10 +242,19 @@ Tap “Scan” to capture your first one.</string>
         <item>PDF export with compression, A4 size and watermark</item>
         <item>E-signature</item>
         <item>Import images and PDF</item>
-        <item>Merge documents, extract pages, folders and favorites</item>
         <item>Share, save to gallery and downloads, print</item>
         <item>QR and barcode reader</item>
         <item>App lock with fingerprint</item>
+        <item>Merge documents and PDF files — keep or delete the originals</item>
+        <item>Split PDF by pages or ranges, compress PDF</item>
+        <item>Password-protected PDF</item>
+        <item>Convert to Word, Excel and PowerPoint</item>
+        <item>Lock documents and folders</item>
+        <item>Annotate: pen, highlighter, text and smart erase</item>
+        <item>Book mode: split a two-page spread</item>
+        <item>Passport mode</item>
+        <item>Drag to reorder pages</item>
+        <item>Manual crop with magnifier, original photo always kept</item>
         <item>English and Arabic</item>
     </string-array>
     <color name="ic_bg">#111111</color>

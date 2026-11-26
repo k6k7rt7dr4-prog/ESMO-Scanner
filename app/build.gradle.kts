@@ -51,6 +51,9 @@ dependencies {
 
     // OpenCV: edge detection, perspective crop, shadow removal, filters
     implementation("org.opencv:opencv:4.10.0")
+
+    // PDF password protection
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Google ML Kit: document scanner (camera, edge detection, crop, filters), QR scanner, OCR, translation
