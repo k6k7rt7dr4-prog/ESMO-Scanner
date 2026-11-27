@@ -81,7 +81,9 @@ sealed interface Scr {
     data class Edit(val id: String, val page: String) : Scr
     data class Crop(val id: String, val page: String) : Scr
     data class Annotate(val id: String, val page: String) : Scr
-    data class TextS(val id: String, val initial: String? = null) : Scr
+    data class TextS(val id: String, val initial: String? = null, val translate: Boolean = false) : Scr
+    data class IdPhoto(val path: String) : Scr
+    data class Count(val path: String) : Scr
     data class Sign(val id: String) : Scr
 }
 
@@ -112,6 +114,35 @@ object Locks {
         if (locked) openFolders.remove(f)
         c.getSharedPreferences("esmo", 0).edit().putStringSet("lockedFolders", folders).apply()
     }
+}
+
+val IMPORT_TYPES = arrayOf(
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "text/plain",
+)
+
+/** Imports a PDF, Word, Excel or text file as a new document. */
+fun importAny(c: Context, u: Uri): Doc {
+    val name = runCatching {
+        c.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull() ?: ""
+    val mime = c.contentResolver.getType(u) ?: ""
+    val ext = name.substringAfterLast('.', "").lowercase()
+    if (mime == "application/pdf" || ext == "pdf") return Pdf.import(c, u)
+    val bytes = c.contentResolver.openInputStream(u)?.use { it.readBytes() } ?: throw Exception(c.getString(R.string.err_open_file))
+    val pages = when {
+        ext == "docx" || mime.contains("wordprocessingml") -> DocRender.blocks(OfficeImport.docx(bytes))
+        ext == "xlsx" || mime.contains("spreadsheetml") -> DocRender.sheets(OfficeImport.xlsx(bytes))
+        else -> DocRender.blocks(OfficeImport.text(bytes))
+    }
+    val d = Store.create(name.substringBeforeLast('.').ifBlank { c.getString(R.string.imported_pdf) })
+    pages.forEach { Store.addBitmap(d, it); it.recycle() }
+    Store.save(d)
+    return d
 }
 
 fun toast(c: Context, m: String) = Toast.makeText(c, m, Toast.LENGTH_SHORT).show()
@@ -161,6 +192,8 @@ class MainActivity : AppCompatActivity() {
         Cv.init()
         Locks.init(this)
         AiShadow.init(this)
+        Dewarp.init(this)
+        Thread { PageAi.init(applicationContext) }.start()
         val act = this
         setContent {
             EsmoTheme {
@@ -292,7 +325,7 @@ fun MainApp(act: FragmentActivity) {
         if (u != null) scope.launch {
             Busy.msg = ctx.getString(R.string.busy_import_pdf)
             try {
-                val d = withContext(Dispatchers.IO) { Pdf.import(ctx, u) }
+                val d = withContext(Dispatchers.IO) { importAny(ctx, u) }
                 go(Scr.DocS(d.id))
             } catch (e: Exception) {
                 toast(ctx, ctx.getString(R.string.err_import, e.message ?: ""))
@@ -355,7 +388,7 @@ fun MainApp(act: FragmentActivity) {
 
     val actions = Actions(
         go = { go(it) }, back = { back() }, scan = { t, m -> scan(t, m) },
-        pickImages = { pickImages(it) }, pickPdf = { pdfL.launch(arrayOf("application/pdf")) }, qr = { qr() },
+        pickImages = { pickImages(it) }, pickPdf = { pdfL.launch(IMPORT_TYPES) }, qr = { qr() },
         mergePdfs = { pdfsL.launch(arrayOf("application/pdf")) },
     )
 
@@ -371,7 +404,9 @@ fun MainApp(act: FragmentActivity) {
             is Scr.Edit -> EditScreen(cur.id, cur.page, actions)
             is Scr.Crop -> CropScreen(cur.id, cur.page, actions)
             is Scr.Annotate -> AnnotateScreen(cur.id, cur.page, actions)
-            is Scr.TextS -> TextScreen(cur.id, cur.initial, actions)
+            is Scr.TextS -> TextScreen(cur.id, cur.initial, actions, cur.translate)
+            is Scr.IdPhoto -> IdPhotoScreen(cur.path, actions)
+            is Scr.Count -> CountScreen(cur.path, actions)
             is Scr.Sign -> SignScreen(cur.id, actions)
         }
     }

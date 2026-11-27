@@ -119,6 +119,23 @@ fun EditScreen(id: String, page: String, a: Actions) {
     }
 
     var askSplit by remember { mutableStateOf(false) }
+    var askFlat by remember { mutableStateOf(false) }
+    fun flattenAi() {
+        scope.launch {
+            Busy.msg = ctx.getString(R.string.busy_flatten)
+            try {
+                withContext(Dispatchers.IO) {
+                    val b = Img.decode(file, 3000) ?: return@withContext
+                    Store.replacePage(d, page, Dewarp.run(b))
+                }
+                a.back()
+            } catch (e: Exception) {
+                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+            } finally {
+                Busy.msg = null
+            }
+        }
+    }
     fun splitBook(rightFirst: Boolean) {
         scope.launch {
             Busy.msg = ctx.getString(R.string.busy_processing, 1, 1)
@@ -180,6 +197,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 ToolBtn(Icons.Filled.RotateRight, stringResource(R.string.rotate_right)) { rot += 90 }
                 ToolBtn(Icons.Filled.Draw, stringResource(R.string.annotate)) { a.back(); a.go(Scr.Annotate(d.id, page)) }
                 ToolBtn(Icons.Filled.AutoStories, stringResource(R.string.split_book)) { askSplit = true }
+                ToolBtn(Icons.Filled.AutoFixHigh, stringResource(R.string.ai_flatten)) { if (Dewarp.ready()) flattenAi() else askFlat = true }
                 ToolBtn(Icons.Filled.TextFields, stringResource(R.string.page_text)) { ocrPage() }
                 ToolBtn(Icons.Filled.Share, stringResource(R.string.share)) { Share.files(ctx, listOf(file), "image/jpeg") }
                 ToolBtn(Icons.Filled.Delete, stringResource(R.string.delete)) { Store.removePage(d, page); a.back() }
@@ -258,6 +276,29 @@ fun EditScreen(id: String, page: String, a: Actions) {
             }) { Text(stringResource(R.string.download)) }
         },
         dismissButton = { TextButton(onClick = { askAi = false }) { Text(stringResource(R.string.cancel)) } },
+    )
+    if (askFlat) AlertDialog(
+        onDismissRequest = { askFlat = false },
+        icon = { Icon(Icons.Filled.AutoFixHigh, null) },
+        title = { Text(stringResource(R.string.ai_flatten)) },
+        text = { Text(stringResource(R.string.ai_flatten_msg)) },
+        confirmButton = {
+            TextButton(onClick = {
+                askFlat = false
+                scope.launch {
+                    try {
+                        Busy.msg = ctx.getString(R.string.busy_download, 0)
+                        withContext(Dispatchers.IO) { Dewarp.download { p -> Busy.msg = ctx.getString(R.string.busy_download, p) } }
+                        Busy.msg = null
+                        flattenAi()
+                    } catch (e: Exception) {
+                        Busy.msg = null
+                        toast(ctx, ctx.getString(R.string.err_download, e.message ?: ""))
+                    }
+                }
+            }) { Text(stringResource(R.string.download)) }
+        },
+        dismissButton = { TextButton(onClick = { askFlat = false }) { Text(stringResource(R.string.cancel)) } },
     )
     if (askSplit) AlertDialog(
         onDismissRequest = { askSplit = false },

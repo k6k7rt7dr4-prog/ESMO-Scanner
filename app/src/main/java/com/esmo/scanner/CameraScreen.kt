@@ -71,7 +71,22 @@ import kotlin.math.min
 /** Camera modes, as in CamScanner's mode bar. */
 enum class CamMode(@StringRes val label: Int) {
     DOCS(R.string.m_docs), BATCH(R.string.m_batch), BOOK(R.string.m_book), ID(R.string.m_id),
-    PASSPORT(R.string.m_passport), TEXT(R.string.m_text), QR(R.string.m_qr),
+    PASSPORT(R.string.m_passport), IDPHOTO(R.string.m_idphoto), TEXT(R.string.m_text), TRANSLATE(R.string.m_translate),
+    EXAM(R.string.m_exam), WHITEBOARD(R.string.m_whiteboard), SLIDE(R.string.m_slide), COUNT(R.string.m_count), QR(R.string.m_qr);
+
+    /** Continuous modes: shoot many pages, then review and make a PDF. */
+    val multi get() = this == BATCH || this == BOOK || this == EXAM || this == WHITEBOARD || this == SLIDE
+
+    /** One shot then straight to the crop step. */
+    val single get() = this == DOCS || this == PASSPORT || this == TEXT || this == TRANSLATE || this == COUNT
+
+    /** Filter that suits the mode (null = the user's default). */
+    val filter: Filter?
+        get() = when (this) {
+            EXAM -> Filter.NO_INK
+            WHITEBOARD, SLIDE -> Filter.WHITEBOARD
+            else -> null
+        }
 }
 
 /** A captured photo and the page outline found in it (normalised tl,tr,br,bl) or null. */
@@ -80,7 +95,9 @@ data class Shot(val file: File, val quad: FloatArray?)
 private enum class Stage { CAPTURE, CROP, PAGES }
 
 private val Red = Color(0xFFE3262F)
-private val REVIEW_FILTERS = listOf(Filter.ORIGINAL, Filter.MAGIC, Filter.NO_SHADOW, Filter.LIGHTEN, Filter.GRAY, Filter.BW)
+private val REVIEW_FILTERS = listOf(
+    Filter.ORIGINAL, Filter.MAGIC, Filter.NO_SHADOW, Filter.LIGHTEN, Filter.GRAY, Filter.BW, Filter.WHITEBOARD, Filter.NO_INK,
+)
 
 private fun maxDist(a: FloatArray, b: FloatArray): Float {
     var m = 0f
@@ -90,6 +107,14 @@ private fun maxDist(a: FloatArray, b: FloatArray): Float {
 
 /** Greyscale page detection on a camera preview frame (Y plane, downsampled, rotated upright). */
 private fun liveFrame(img: ImageProxy): Pair<FloatArray?, Float> {
+    if (PageAi.ready) {
+        // AI corners on the colour frame
+        var b = img.toBitmap()
+        val rot = img.imageInfo.rotationDegrees
+        if (rot != 0) b = Img.rotate(b, rot.toFloat())
+        val q = PageAi.detectLive(b)
+        return q to (b.width.toFloat() / b.height)
+    }
     val p = img.planes[0]
     val buf = p.buffer
     val rs = p.rowStride
@@ -154,6 +179,8 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
     var autoCap by remember { mutableStateOf(Prefs.autoCapture(ctx)) }
     var autoCrop by remember { mutableStateOf(true) }
     var filter by remember { mutableStateOf(Prefs.lastFilter(ctx)) }
+    var front by remember { mutableStateOf(false) }
+    LaunchedEffect(mode) { filter = mode.filter ?: Prefs.lastFilter(ctx); if (mode != CamMode.IDPHOTO) front = false }
     var busyShot by remember { mutableStateOf(false) }
     var blink by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
@@ -208,7 +235,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
 
     LaunchedEffect(flash) { capture.flashMode = if (flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF }
 
-    DisposableEffect(granted, stage) {
+    DisposableEffect(granted, stage, front) {
         var provider: ProcessCameraProvider? = null
         if (granted && stage == Stage.CAPTURE) {
             analysis.setAnalyzer(analyzer) { img ->
@@ -222,7 +249,10 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     provider = p
                     val preview = Preview.Builder().setResolutionSelector(sel43).build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
                     p.unbindAll()
-                    p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture, analysis)
+                    p.bindToLifecycle(
+                        owner, if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA,
+                        preview, capture, analysis,
+                    )
                 } catch (e: Exception) {
                     toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
                 }
@@ -285,11 +315,15 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     val f = File(tmpDir, "s_${System.currentTimeMillis()}.jpg")
                     Img.saveJpeg(b, f, 92)
                     main.execute {
-                        shots.add(Shot(f, lq))
                         busyShot = false
-                        val n = shots.size
-                        val single = mode == CamMode.DOCS || mode == CamMode.PASSPORT || mode == CamMode.TEXT
-                        if (single || (mode == CamMode.ID && n >= 2)) startReview()
+                        if (mode == CamMode.IDPHOTO) {
+                            val keep = File(ctx.cacheDir, "idphoto_${System.currentTimeMillis()}.jpg")
+                            f.copyTo(keep, true)
+                            a.back(); a.go(Scr.IdPhoto(keep.path))
+                            return@execute
+                        }
+                        shots.add(Shot(f, lq))
+                        if (mode.single || (mode == CamMode.ID && shots.size >= 2)) startReview()
                     }
                 } catch (e: Exception) {
                     main.execute { busyShot = false }
@@ -337,7 +371,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                         val q = s.quad
                         return if (q != null && !q.contentEquals(Cv.FULL)) Cv.warpNorm(o, q) else o
                     }
-                    val st = if (f == Filter.ORIGINAL) 0f else f.defaultStrength
+                    val st = if (f == Filter.ORIGINAL) 0f else if (f == Filter.NO_INK && m == CamMode.EXAM) 0.85f else f.defaultStrength
                     when (m) {
                         CamMode.ID -> {
                             Busy.msg = ctx.getString(R.string.busy_id)
@@ -347,14 +381,18 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                         CamMode.PASSPORT -> cropped(list[0])?.let { Store.addOriginal(doc, Img.passport(it), PageSrc("", null, 0, f, st)) }
                         CamMode.BOOK -> list.forEachIndexed { i, s ->
                             Busy.msg = ctx.getString(R.string.busy_processing, i + 1, list.size)
-                            val page = cropped(s)?.let { Cv.flattenBook(it) } ?: return@forEachIndexed
+                            val ai = Dewarp.ready()
+                            // AI flattening works page by page; without it the whole spread is flattened geometrically.
+                            val page = cropped(s)?.let { if (ai) it else Cv.flattenBook(it) } ?: return@forEachIndexed
                             val gx = Cv.gutterX(page).coerceIn(1, page.width - 1)
-                            val left = android.graphics.Bitmap.createBitmap(page, 0, 0, gx, page.height)
-                            val right = android.graphics.Bitmap.createBitmap(page, gx, 0, page.width - gx, page.height)
+                            var left = android.graphics.Bitmap.createBitmap(page, 0, 0, gx, page.height)
+                            var right = android.graphics.Bitmap.createBitmap(page, gx, 0, page.width - gx, page.height)
+                            if (ai) { left = Dewarp.run(left); right = Dewarp.run(right) }
                             for (half in if (rtl) listOf(right, left) else listOf(left, right)) {
                                 Store.addOriginal(doc, half, PageSrc("", null, 0, f, st))
                             }
                         }
+                        CamMode.COUNT -> {}
                         else -> list.forEachIndexed { i, s ->
                             Busy.msg = ctx.getString(R.string.busy_processing, i + 1, list.size)
                             val orig = Img.decode(s.file, 3000) ?: return@forEachIndexed
@@ -364,7 +402,15 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     }
                     Store.save(doc)
                     tmpDir.deleteRecursively()
-                    val pdf = if (target == null && (m == CamMode.BATCH || m == CamMode.BOOK)) {
+                    if (m == CamMode.COUNT) {
+                        val bmp = cropped(list[0]) ?: throw Exception("image")
+                        val keep = File(ctx.cacheDir, "count_${System.currentTimeMillis()}.jpg")
+                        Img.saveJpeg(bmp, keep, 92)
+                        Store.delete(doc)
+                        tmpDir.deleteRecursively()
+                        return@withContext doc to keep
+                    }
+                    val pdf = if (target == null && m.multi) {
                         Busy.msg = ctx.getString(R.string.busy_pdf)
                         Pdf.export(ctx, doc, Pdf.Q.MID, true, "")
                     } else null
@@ -372,14 +418,15 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                 }
                 val (doc, pdf) = res
                 when {
+                    m == CamMode.COUNT -> { a.back(); a.go(Scr.Count(pdf!!.path)) }
                     target != null -> { toast(ctx, ctx.getString(R.string.added_n_pages, list.size)); a.back() }
                     pdf != null -> ready = doc to pdf
                     m == CamMode.DOCS -> { a.back(); a.go(Scr.DocS(doc.id)); doc.pages.firstOrNull()?.let { a.go(Scr.Edit(doc.id, it)) } }
-                    m == CamMode.TEXT -> {
+                    m == CamMode.TEXT || m == CamMode.TRANSLATE -> {
                         Busy.msg = ctx.getString(R.string.busy_ocr)
                         doc.ocr = Ocr.doc(ctx, doc)
                         withContext(Dispatchers.IO) { Store.save(doc, false) }
-                        a.back(); a.go(Scr.DocS(doc.id)); a.go(Scr.TextS(doc.id))
+                        a.back(); a.go(Scr.DocS(doc.id)); a.go(Scr.TextS(doc.id, translate = m == CamMode.TRANSLATE))
                     }
                     else -> { a.back(); a.go(Scr.DocS(doc.id)) }
                 }
@@ -393,7 +440,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
 
     // ------------------------------------------------------------------ CROP step
     if (stage == Stage.CROP && shots.isNotEmpty()) {
-        val multi = mode == CamMode.BATCH || mode == CamMode.BOOK
+        val multi = mode.multi
         BackHandler { if (multi) stage = Stage.CAPTURE else { shots.clear(); stage = Stage.CAPTURE } }
         val i = cropIdx.coerceIn(0, shots.lastIndex)
         val shot = shots[i]
@@ -547,12 +594,15 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
             CamToggle(if (flash) Icons.Filled.FlashOn else Icons.Filled.FlashOff, stringResource(R.string.flash), flash) { flash = !flash }
             CamToggle(Icons.Filled.MotionPhotosAuto, stringResource(R.string.auto_capture), autoCap) { autoCap = !autoCap; Prefs.setAutoCapture(ctx, autoCap) }
             CamToggle(Icons.Filled.Crop, stringResource(R.string.auto_crop), autoCrop) { autoCrop = !autoCrop }
+            CamToggle(Icons.Filled.Cameraswitch, stringResource(R.string.flip_camera), front) { front = !front }
         }
 
         // Status line
         val status = when {
             mode == CamMode.QR -> stringResource(R.string.hint_qr)
             mode == CamMode.ID -> stringResource(if (shots.isEmpty()) R.string.hint_id_front else R.string.hint_id_back)
+            mode == CamMode.IDPHOTO -> stringResource(R.string.hint_idphoto)
+            mode == CamMode.COUNT -> stringResource(R.string.hint_count)
             liveQuad == null -> stringResource(R.string.hint_looking)
             autoCap && armed -> stringResource(R.string.hint_hold)
             autoCap -> stringResource(R.string.hint_next_page)
@@ -588,7 +638,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     shots.lastOrNull()?.let { last ->
-                        Box(Modifier.clickable { if (mode == CamMode.BATCH || mode == CamMode.BOOK) startReview() }) {
+                        Box(Modifier.clickable { if (mode.multi) startReview() }) {
                             Thumb(last.file, 200, Modifier.size(56.dp, 72.dp).clip(RoundedCornerShape(6.dp)))
                             Box(
                                 Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-8).dp)
@@ -614,7 +664,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     )
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    if (mode == CamMode.BATCH || mode == CamMode.BOOK) Button(onClick = { startReview() }, enabled = shots.isNotEmpty() && !busyShot) {
+                    if (mode.multi) Button(onClick = { startReview() }, enabled = shots.isNotEmpty() && !busyShot) {
                         Icon(Icons.Filled.Check, null)
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.done_n, shots.size))

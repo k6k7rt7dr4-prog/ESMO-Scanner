@@ -262,6 +262,37 @@ Tap “Scan” to capture your first one.</string>
     <string name="new_tag">New tag</string>
     <string name="tags_hint">Example: contracts, IDs, invoices</string>
     <string name="default_filter">Default filter for new scans</string>
+    <string name="m_idphoto">ID photo</string>
+    <string name="m_translate">Translate</string>
+    <string name="m_exam">Exam paper</string>
+    <string name="m_whiteboard">Whiteboard</string>
+    <string name="m_slide">Screen/slides</string>
+    <string name="m_count">Count</string>
+    <string name="f_whiteboard">Whiteboard</string>
+    <string name="flip_camera">Flip</string>
+    <string name="hint_idphoto">Face the camera, eyes open, plain light</string>
+    <string name="hint_count">Fit all the objects in the frame</string>
+    <string name="t_id_photo">ID photo</string>
+    <string name="t_import_file">Import file</string>
+    <string name="name_id_photo">ID photo %1$s</string>
+    <string name="no_face">No face found — the photo is centred instead. Retake facing the camera for best results.</string>
+    <string name="photo_size">Photo size</string>
+    <string name="background">Background</string>
+    <string name="print_sheet">Print sheet (4×6 in)</string>
+    <string name="id_photo_note">Check the size required by the embassy or office before printing.</string>
+    <string name="ps_35x45">35×45 mm (passport)</string>
+    <string name="ps_40x60">4×6 cm</string>
+    <string name="ps_30x40">3×4 cm</string>
+    <string name="ps_25x35">2.5×3.5 cm</string>
+    <string name="ps_51x51">2×2 in (US visa)</string>
+    <string name="count_total">Count: %1$d</string>
+    <string name="name_count">Count %1$d · %2$s</string>
+    <string name="sensitivity">Sensitivity</string>
+    <string name="count_hint">Tap an object to add it, tap a red dot to remove it.</string>
+    <string name="long_image">Long image</string>
+    <string name="ai_flatten">AI flatten</string>
+    <string name="ai_flatten_msg">Straightens curved or folded pages with on-device AI. Downloads the AI model once (about 32 MB), then works offline.</string>
+    <string name="busy_flatten">Flattening the page…</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>
@@ -296,6 +327,12 @@ Tap “Scan” to capture your first one.</string>
         <item>Compress PDF to a maximum size</item>
         <item>Watermark on shared images</item>
         <item>Tags</item>
+        <item>On-device AI page detection (DocAligner) — live and after capture</item>
+        <item>AI page flattening (UVDoc)</item>
+        <item>ID photo maker with background removal and print sheet</item>
+        <item>Camera modes: translate, exam paper, whiteboard, screen/slides, count</item>
+        <item>Import Word, Excel and text files</item>
+        <item>Long image export</item>
         <item>English and Arabic</item>
     </string-array>
     <color name="ic_bg">#111111</color>

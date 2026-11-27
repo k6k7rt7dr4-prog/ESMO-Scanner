@@ -160,7 +160,7 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
                 }
             }
             Text(
-                stringResource(R.string.version_line, "2.1.0"),
+                stringResource(R.string.version_line, "3.0.0"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

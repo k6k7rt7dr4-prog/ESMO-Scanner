@@ -141,6 +141,20 @@ fun DocScreen(id: String, a: Actions) {
                                 onClick = { menu = false; dialog = "convert" },
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.long_image)) }, leadingIcon = { Icon(Icons.Filled.ViewDay, null) },
+                                onClick = {
+                                    menu = false
+                                    work(ctx.getString(R.string.busy_processing, 1, 1)) {
+                                        val f = withContext(Dispatchers.IO) {
+                                            val b = DocRender.longImage(Store.files(d)) ?: throw Exception("no pages")
+                                            val o = java.io.File(Pdf.exportDir(ctx), Pdf.safe(d.name) + "_long.jpg")
+                                            Img.saveJpeg(b, o, 88); b.recycle(); o
+                                        }
+                                        fileReady = f to "image/jpeg"
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.split_pdf)) }, leadingIcon = { Icon(Icons.Filled.CallSplit, null) },
                                 onClick = { menu = false; dialog = "split" },
                             )
@@ -570,7 +584,7 @@ fun DocScreen(id: String, a: Actions) {
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        val ok = Share.saveToMedia(ctx, f, f.name, mime, false)
+                        val ok = Share.saveToMedia(ctx, f, f.name, mime, mime.startsWith("image/"))
                         toast(ctx, ctx.getString(if (ok) R.string.saved_downloads else R.string.save_failed))
                     }) { Text(stringResource(R.string.save)) }
                     TextButton(onClick = { fileReady = null }) { Text(stringResource(R.string.close)) }

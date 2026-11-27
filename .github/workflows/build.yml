@@ -2,6 +2,9 @@ name: Build ESMO-Scanner APK
 
 on:
   push:
+    paths-ignore:
+      - "tools/models/**"
+      - ".github/workflows/models.yml"
   workflow_dispatch:
 
 permissions:
@@ -17,6 +20,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Bundle AI page-detection models
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download models-v1 -R ${{ github.repository }} -p "docaligner_*.onnx" -D app/src/main/assets || echo "models release not available yet"
+          ls -la app/src/main/assets
 
       - name: Build APK
         run: |

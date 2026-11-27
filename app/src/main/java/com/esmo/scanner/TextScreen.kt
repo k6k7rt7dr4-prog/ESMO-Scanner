@@ -27,7 +27,7 @@ import java.io.File
 import java.util.Locale
 
 @Composable
-fun TextScreen(id: String, initial: String?, a: Actions) {
+fun TextScreen(id: String, initial: String?, a: Actions, autoTranslate: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val clip = LocalClipboardManager.current
@@ -95,6 +95,18 @@ fun TextScreen(id: String, initial: String?, a: Actions) {
             } finally {
                 Busy.msg = null
             }
+        }
+    }
+
+    // Camera "Translate" mode: translate straight away into the other language.
+    LaunchedEffect(autoTranslate) {
+        if (autoTranslate && text.isNotBlank()) {
+            val arabicText = text.count { it in '\u0600'..'\u06FF' } > text.length / 4
+            val phoneAr = ctx.resources.configuration.locales[0].language == "ar"
+            src = if (arabicText) 0 else 1
+            tgt = if (arabicText) 1 else if (phoneAr) 0 else 1
+            if (src == tgt) tgt = 0
+            translate()
         }
     }
 

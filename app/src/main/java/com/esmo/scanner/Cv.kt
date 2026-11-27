@@ -33,6 +33,7 @@ enum class Filter(@StringRes val label: Int, val defaultStrength: Float) {
     BW(R.string.f_bw, 0.5f),
     ECO(R.string.f_eco, 0.6f),
     NO_INK(R.string.f_no_ink, 0.6f),
+    WHITEBOARD(R.string.f_whiteboard, 0.8f),
 }
 
 object Cv {
@@ -174,6 +175,13 @@ object Cv {
                 sf.release(); g.release(); c
             }
             Filter.NO_INK -> removeHandwriting(src, s)
+            Filter.WHITEBOARD -> {
+                // Whiteboards, slides and screens: flat white background, vivid marker colours, less glare.
+                val sf = shadowFree(src)
+                val c = Mat(); sf.convertTo(c, -1, 1.0 + 0.5 * s, -60.0 * s)
+                val r = boostSaturation(c, 1.0 + 0.9 * s)
+                sf.release(); c.release(); r
+            }
         }
         val out = toBmp(res)
         src.release(); res.release()
@@ -394,6 +402,119 @@ object Cv {
         return r
     }
 
+    /** Centroid (normalised 0..1) of the strongest blob above 0.3 in one corner heatmap. */
+    fun heatPeak(heat: FloatArray, offset: Int, w: Int, h: Int): Pair<Float, Float>? {
+        val m = Mat(h, w, org.opencv.core.CvType.CV_32FC1)
+        m.put(0, 0, heat.copyOfRange(offset, offset + w * h))
+        val bin = Mat()
+        Imgproc.threshold(m, bin, 0.3, 255.0, Imgproc.THRESH_BINARY)
+        bin.convertTo(bin, org.opencv.core.CvType.CV_8UC1)
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(bin, lab, st, cen)
+        var best = -1; var area = 0.0
+        for (i in 1 until n) { val a = st.get(i, Imgproc.CC_STAT_AREA)[0]; if (a > area) { area = a; best = i } }
+        val r = if (best < 0) null else Pair(
+            ((cen.get(best, 0)[0] + 0.5) / w).toFloat(), ((cen.get(best, 1)[0] + 0.5) / h).toFloat(),
+        )
+        m.release(); bin.release(); lab.release(); st.release(); cen.release()
+        return r
+    }
+
+    /** A usable page outline: convex, clockwise-ish, and covering at least 5% of the frame. */
+    fun validQuad(q: FloatArray): Boolean {
+        if (q.size != 8 || q.any { it < -0.05f || it > 1.05f || it.isNaN() }) return false
+        for (i in q.indices) q[i] = q[i].coerceIn(0f, 1f)
+        var sign = 0
+        var area = 0f
+        for (i in 0 until 4) {
+            val ax = q[2 * i]; val ay = q[2 * i + 1]
+            val bx = q[2 * ((i + 1) % 4)]; val by = q[2 * ((i + 1) % 4) + 1]
+            val cx = q[2 * ((i + 2) % 4)]; val cy = q[2 * ((i + 2) % 4) + 1]
+            val cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+            val s = if (cross > 0) 1 else if (cross < 0) -1 else 0
+            if (s != 0) { if (sign == 0) sign = s else if (s != sign) return false }
+            area += ax * by - bx * ay
+        }
+        return kotlin.math.abs(area) / 2 >= 0.05f
+    }
+
+    /** Applies a UVDoc sampling grid ([2, gh, gw], values -1..1) to flatten the page at full resolution. */
+    fun remapGrid(b: Bitmap, grid: FloatArray, gw: Int, gh: Int): Bitmap {
+        if (!ready) return b
+        val src = toMat(b)
+        val w = src.cols(); val h = src.rows()
+        val gx = Mat(gh, gw, org.opencv.core.CvType.CV_32FC1); gx.put(0, 0, grid.copyOfRange(0, gw * gh))
+        val gy = Mat(gh, gw, org.opencv.core.CvType.CV_32FC1); gy.put(0, 0, grid.copyOfRange(gw * gh, 2 * gw * gh))
+        val mx = Mat(); val my = Mat()
+        Imgproc.resize(gx, mx, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        Imgproc.resize(gy, my, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        Core.add(mx, Scalar(1.0), mx); Core.multiply(mx, Scalar((w - 1) / 2.0), mx)
+        Core.add(my, Scalar(1.0), my); Core.multiply(my, Scalar((h - 1) / 2.0), my)
+        val out = Mat()
+        Imgproc.remap(src, out, mx, my, Imgproc.INTER_CUBIC, Core.BORDER_REPLICATE)
+        val r = toBmp(out)
+        src.release(); gx.release(); gy.release(); mx.release(); my.release(); out.release()
+        return r
+    }
+
+    /**
+     * Counts similar round-ish objects (pipes, coins, boxes seen end-on...). Objects are separated from
+     * the background (Otsu, both polarities considered), holes filled, then each object is found as a
+     * peak of the distance transform so touching objects are still counted separately.
+     * Returns centres normalised 0..1. Sensitivity 0..1 (higher = more objects).
+     */
+    fun countObjects(b: Bitmap, sens: Float): List<Pair<Float, Float>> {
+        if (!ready) return emptyList()
+        return try {
+            val src = toMat(b)
+            val sc = minOf(1.0, 1400.0 / max(src.cols(), src.rows()))
+            val small = Mat(); Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA); src.release()
+            val g = gray(small); small.release()
+            Imgproc.GaussianBlur(g, g, Size(0.0, 0.0), 2.0)
+            val m = Mat()
+            Imgproc.threshold(g, m, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
+            g.release()
+            if (Core.countNonZero(m) > m.total() / 2) Core.bitwise_not(m, m)
+            Imgproc.morphologyEx(m, m, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+            // fill holes (rings become discs)
+            val ff = m.clone()
+            val fm = Mat.zeros(m.rows() + 2, m.cols() + 2, org.opencv.core.CvType.CV_8UC1)
+            Imgproc.floodFill(ff, fm, Point(0.0, 0.0), Scalar(255.0))
+            Core.bitwise_not(ff, ff); Core.bitwise_or(m, ff, m); ff.release(); fm.release()
+            Imgproc.morphologyEx(m, m, Imgproc.MORPH_OPEN, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
+            val dt = Mat(); Imgproc.distanceTransform(m, dt, Imgproc.DIST_L2, 5)
+            val lab = Mat(); val st = Mat(); val cen = Mat()
+            val n = Imgproc.connectedComponentsWithStats(m, lab, st, cen)
+            val areas = (1 until n).map { st.get(it, Imgproc.CC_STAT_AREA)[0] }.filter { it > 30 }.sorted()
+            lab.release(); st.release(); cen.release(); m.release()
+            if (areas.isEmpty()) { dt.release(); return emptyList() }
+            val r = kotlin.math.sqrt(areas[areas.size / 2] / Math.PI)
+            val k = odd(maxOf(3, (r * (1.4 - 0.6 * sens)).toInt())).toDouble()
+            val dil = Mat(); Imgproc.dilate(dt, dil, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(k, k)))
+            val w = dt.cols(); val h = dt.rows()
+            val dA = FloatArray(w * h); dt.get(0, 0, dA)
+            val mA = FloatArray(w * h); dil.get(0, 0, mA)
+            dt.release(); dil.release()
+            val minV = (r * (0.55 - 0.3 * sens)).toFloat()
+            val peaks = Mat.zeros(h, w, org.opencv.core.CvType.CV_8UC1)
+            val pb = ByteArray(w * h)
+            for (i in dA.indices) if (dA[i] >= mA[i] - 1e-3f && dA[i] > minV) pb[i] = 1
+            peaks.put(0, 0, pb)
+            val l2 = Mat(); val s2 = Mat(); val c2 = Mat()
+            val n2 = Imgproc.connectedComponentsWithStats(peaks, l2, s2, c2)
+            val pts = ArrayList<Pair<Double, Double>>()
+            val minD = (0.8 * r) * (0.8 * r)
+            for (i in 1 until n2) {
+                val x = c2.get(i, 0)[0]; val y = c2.get(i, 1)[0]
+                if (pts.all { (it.first - x) * (it.first - x) + (it.second - y) * (it.second - y) > minD }) pts.add(x to y)
+            }
+            peaks.release(); l2.release(); s2.release(); c2.release()
+            pts.map { (it.first / w).toFloat() to (it.second / h).toFloat() }
+        } catch (e: Throwable) {
+            emptyList()
+        }
+    }
+
     private fun hullOf(c: MatOfPoint): MatOfPoint {
         val idx = MatOfInt()
         Imgproc.convexHull(c, idx)
@@ -428,6 +549,7 @@ object Cv {
      * follow real edges. Returns tl,tr,br,bl normalised 0..1, or null.
      */
     fun detect(b: Bitmap): FloatArray? {
+        PageAi.detect(b)?.let { return it }
         if (!ready) return null
         return try {
             detectInner(b)

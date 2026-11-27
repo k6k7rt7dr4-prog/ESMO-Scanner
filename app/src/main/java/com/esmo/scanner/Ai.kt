@@ -1,0 +1,135 @@
+package com.esmo.scanner
+
+import android.content.Context
+import android.graphics.Bitmap
+import java.io.File
+import java.nio.FloatBuffer
+
+/**
+ * ESMO on-device page AI.
+ *
+ * Corner detection: DocAligner heatmap models (Apache-2.0, DocsaidLab), bundled in the app.
+ *  - "live" (LCNet, 4.8 MB) runs on every camera frame for the red outline.
+ *  - "accurate" (FastViT-T8, 13 MB) runs on the captured photo.
+ * Each model predicts one heatmap per corner (TL, TR, BR, BL); the corner is the centroid of the
+ * strongest blob. Results are checked (convex, large enough) before use; otherwise the classic
+ * OpenCV detector is used.
+ *
+ * Page flattening: UVDoc (MIT, Tanguy Magne) predicts a 2D sampling grid that maps the curved page
+ * onto a flat one; it is downloaded once (about 32 MB).
+ */
+object PageAi {
+    @Volatile private var live: ai.onnxruntime.OrtSession? = null
+    @Volatile private var accurate: ai.onnxruntime.OrtSession? = null
+    private val env by lazy { ai.onnxruntime.OrtEnvironment.getEnvironment() }
+
+    val ready get() = live != null || accurate != null
+
+    fun init(c: Context) {
+        fun load(name: String): ai.onnxruntime.OrtSession? = try {
+            val bytes = c.assets.open(name).use { it.readBytes() }
+            val o = ai.onnxruntime.OrtSession.SessionOptions()
+            o.setIntraOpNumThreads(2)
+            env.createSession(bytes, o)
+        } catch (e: Throwable) {
+            null
+        }
+        live = load("docaligner_lcnet100.onnx")
+        accurate = load("docaligner_fastvit_t8.onnx") ?: live
+        if (live == null) live = accurate
+    }
+
+    /** Corners for a camera frame (fast model). */
+    fun detectLive(b: Bitmap): FloatArray? = live?.let { run(it, b) }
+
+    /** Corners for a captured photo (accurate model). */
+    fun detect(b: Bitmap): FloatArray? = (accurate ?: live)?.let { run(it, b) }
+
+    @Synchronized
+    private fun run(s: ai.onnxruntime.OrtSession, b: Bitmap): FloatArray? = try {
+        val n = 256
+        val small = Bitmap.createScaledBitmap(b, n, n, true)
+        val px = IntArray(n * n)
+        small.getPixels(px, 0, n, 0, 0, n, n)
+        val plane = n * n
+        val input = FloatArray(3 * plane)
+        // The authors feed OpenCV BGR images scaled to 0..1.
+        for (i in 0 until plane) {
+            val c = px[i]
+            input[i] = (c and 255) / 255f
+            input[plane + i] = ((c shr 8) and 255) / 255f
+            input[2 * plane + i] = ((c shr 16) and 255) / 255f
+        }
+        val name = s.inputNames.first()
+        ai.onnxruntime.OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, 3, n.toLong(), n.toLong())).use { t ->
+            s.run(mapOf(name to t)).use { res ->
+                val o = res[0] as ai.onnxruntime.OnnxTensor
+                val shape = o.info.shape
+                val hh = shape[2].toInt()
+                val ww = shape[3].toInt()
+                val heat = FloatArray(4 * hh * ww)
+                o.floatBuffer.get(heat)
+                val q = FloatArray(8)
+                for (k in 0 until 4) {
+                    val p = Cv.heatPeak(heat, k * hh * ww, ww, hh) ?: return null
+                    q[2 * k] = p.first
+                    q[2 * k + 1] = p.second
+                }
+                if (Cv.validQuad(q)) q else null
+            }
+        }
+    } catch (e: Throwable) {
+        null
+    }
+}
+
+object Dewarp {
+    private const val URL_MODEL = "https://github.com/k6k7rt7dr4-prog/ESMO-Scanner/releases/download/models-v1/uvdoc.onnx"
+    private var dir: File? = null
+    private var session: ai.onnxruntime.OrtSession? = null
+
+    fun init(c: Context) { dir = File(c.filesDir, "models") }
+    private fun file() = File(dir ?: File("/"), "uvdoc.onnx")
+    fun ready() = file().length() > 10_000_000
+
+    fun download(progress: (Int) -> Unit) {
+        Net.download(URL_MODEL, file(), progress)
+        if (!ready()) { file().delete(); throw Exception("model download incomplete") }
+    }
+
+    /** Flattens a (cropped) curved page. Returns the input if the model is not available. */
+    @Synchronized
+    fun run(b: Bitmap): Bitmap {
+        if (!ready()) return b
+        return try {
+            val env = ai.onnxruntime.OrtEnvironment.getEnvironment()
+            val s = session ?: env.createSession(file().path, ai.onnxruntime.OrtSession.SessionOptions()).also { session = it }
+            val w = 488
+            val h = 712
+            val small = Bitmap.createScaledBitmap(b, w, h, true)
+            val px = IntArray(w * h)
+            small.getPixels(px, 0, w, 0, 0, w, h)
+            val plane = w * h
+            val input = FloatArray(3 * plane)
+            for (i in 0 until plane) {
+                val c = px[i]
+                input[i] = ((c shr 16) and 255) / 255f
+                input[plane + i] = ((c shr 8) and 255) / 255f
+                input[2 * plane + i] = (c and 255) / 255f
+            }
+            ai.onnxruntime.OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, 3, h.toLong(), w.toLong())).use { t ->
+                s.run(mapOf("image" to t)).use { res ->
+                    val o = res[0] as ai.onnxruntime.OnnxTensor
+                    val shape = o.info.shape
+                    val gh = shape[2].toInt()
+                    val gw = shape[3].toInt()
+                    val grid = FloatArray(2 * gh * gw)
+                    o.floatBuffer.get(grid)
+                    Cv.remapGrid(b, grid, gw, gh)
+                }
+            }
+        } catch (e: Throwable) {
+            b
+        }
+    }
+}

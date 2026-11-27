@@ -261,6 +261,37 @@
     <string name="new_tag">وسم جديد</string>
     <string name="tags_hint">مثال: عقود، هويات، فواتير</string>
     <string name="default_filter">الفلتر الافتراضي للصور الجديدة</string>
+    <string name="m_idphoto">صورة شخصية</string>
+    <string name="m_translate">ترجمة</string>
+    <string name="m_exam">ورقة امتحان</string>
+    <string name="m_whiteboard">سبورة</string>
+    <string name="m_slide">شاشة/عرض</string>
+    <string name="m_count">عدّ</string>
+    <string name="f_whiteboard">سبورة</string>
+    <string name="flip_camera">قلب</string>
+    <string name="hint_idphoto">بص للكاميرا، عينك مفتوحة، وإضاءة هادية</string>
+    <string name="hint_count">دخّل كل الحاجات في الصورة</string>
+    <string name="t_id_photo">صورة شخصية</string>
+    <string name="t_import_file">استيراد ملف</string>
+    <string name="name_id_photo">صورة شخصية %1$s</string>
+    <string name="no_face">مفيش وش ظاهر — الصورة اتظبطت في النص. صوّر تاني وانت باصص للكاميرا لأفضل نتيجة.</string>
+    <string name="photo_size">مقاس الصورة</string>
+    <string name="background">الخلفية</string>
+    <string name="print_sheet">ورقة طباعة (4×6 بوصة)</string>
+    <string name="id_photo_note">اتأكد من المقاس المطلوب من السفارة أو الجهة قبل الطباعة.</string>
+    <string name="ps_35x45">35×45 مم (جواز)</string>
+    <string name="ps_40x60">4×6 سم</string>
+    <string name="ps_30x40">3×4 سم</string>
+    <string name="ps_25x35">2.5×3.5 سم</string>
+    <string name="ps_51x51">2×2 بوصة (فيزا أمريكا)</string>
+    <string name="count_total">العدد: %1$d</string>
+    <string name="name_count">عدّ %1$d · %2$s</string>
+    <string name="sensitivity">الحساسية</string>
+    <string name="count_hint">اضغط على حاجة عشان تضيفها، أو على نقطة حمرا عشان تشيلها.</string>
+    <string name="long_image">صورة طويلة</string>
+    <string name="ai_flatten">تسطيح بالذكاء الاصطناعي</string>
+    <string name="ai_flatten_msg">بيسطّح الصفحات المنحنية أو المطوية بذكاء اصطناعي على الموبايل. بيحمّل الموديل مرة واحدة (حوالي 32 ميجا) وبعدها يشتغل من غير نت.</string>
+    <string name="busy_flatten">جاري تسطيح الصفحة…</string>
     <string-array name="features">
         <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
         <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>
@@ -295,6 +326,12 @@
         <item>ضغط PDF لحد أقصى للحجم</item>
         <item>علامة مائية على الصور المشاركة</item>
         <item>الوسوم</item>
+        <item>تحديد الورقة بالذكاء الاصطناعي على الجهاز — لحظيًا وبعد التصوير</item>
+        <item>تسطيح الصفحات بالذكاء الاصطناعي</item>
+        <item>صور شخصية للأوراق الرسمية مع تغيير الخلفية وورقة طباعة</item>
+        <item>أوضاع كاميرا: ترجمة، ورقة امتحان، سبورة، شاشة، عدّ</item>
+        <item>استيراد ملفات Word وExcel والنصوص</item>
+        <item>تصدير صورة طويلة</item>
         <item>إنجليزي وعربي</item>
     </string-array>
 </resources>
