@@ -95,56 +95,199 @@ object Cv {
         val o = Mat(); d.convertTo(o, org.opencv.core.CvType.CV_8U); d.release(); if (w !== w1) w.release(); return o
     }
 
+    private fun ell(k: Int) = Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(k.toDouble(), k.toDouble()))
+    private fun ramp(v: Float, a: Float, b: Float) = (v * a + b).coerceIn(0f, 1f)
+    private fun pctF(a: FloatArray, p: Double): Float {
+        if (a.isEmpty()) return 0f
+        val c = a.copyOf(); c.sort()
+        return c[((c.size - 1) * p / 100.0).toInt()]
+    }
+    private fun bytes(m: Mat): ByteArray { val b = ByteArray((m.total() * m.channels()).toInt()); m.get(0, 0, b); return b }
+    private fun floats(m: Mat): FloatArray { val b = FloatArray((m.total() * m.channels()).toInt()); m.get(0, 0, b); return b }
+    private fun mask8(w: Int, h: Int, v: ByteArray): Mat { val m = Mat(h, w, org.opencv.core.CvType.CV_8U); m.put(0, 0, v); return m }
+    private fun maskF(w: Int, h: Int, v: FloatArray): Mat { val m = Mat(h, w, org.opencv.core.CvType.CV_32F); m.put(0, 0, v); return m }
+
+    /** out = a + (b - a) * w / 255, all 8-bit (w single channel). Keeps full-resolution work in 8 bits to save memory. */
+    private fun lerp8(a: Mat, b: Mat, w1: Mat): Mat {
+        val w = if (a.channels() == 3) c3(w1) else w1
+        val full = Mat(w.size(), w.type(), Scalar.all(255.0))
+        val inv = Mat(); Core.subtract(full, w, inv); full.release()
+        val t1 = Mat(); Core.multiply(a, inv, t1, 1.0 / 255.0)
+        val t2 = Mat(); Core.multiply(b, w, t2, 1.0 / 255.0)
+        val o = Mat(); Core.add(t1, t2, o)
+        inv.release(); t1.release(); t2.release(); if (w !== w1) w.release()
+        return o
+    }
+
     /**
-     * Shadow removal by background normalisation. The bilateral pass first removes sensor noise so the
-     * division does not amplify it. The paper's lighting is estimated twice: a fine estimate (dilate +
-     * median, follows narrow shadows such as the book fold) and a coarse paper-only estimate (blocks
-     * without paper, e.g. photos, are rebuilt from the neighbouring paper). Where the fine estimate is far
-     * darker than the paper around it, it is a dark picture rather than a shadow, so the coarse one is used
-     * and photos keep their real colours instead of being washed out.
+     * Which parts of the lighting map are pictures (keep as they are) rather than shadows (remove).
+     * Works on the text-free paper map [fine] at ~700 px. A picture is: very dark (black clothes, ink fills),
+     * or a darker area closed off from the paper by sharp edges, or a darker area with a different colour
+     * next to sharp edges. A shadow fades softly into the paper and keeps the paper's colour, so it stays
+     * reachable from bright paper without crossing a sharp edge. Long, thin, weakly coloured blobs are the
+     * edges of shadows and are dropped; highlighter marks are strongly coloured and kept.
+     */
+    private fun pictureMask(fine: Mat): Mat {
+        val w = fine.cols(); val h = fine.rows(); val n = w * h
+        val fb = bytes(fine)
+        val gMat = gray(fine); val gb = bytes(gMat)
+        val r = FloatArray(n)
+        val P = max(1f, pctF(FloatArray(n) { (gb[it].toInt() and 255).toFloat() }, 85.0))
+        for (i in 0 until n) r[i] = (gb[i].toInt() and 255) / P
+        // paper colour (normalised RGB of bright areas)
+        val cr = ArrayList<Float>(); val cg = ArrayList<Float>(); val cb = ArrayList<Float>()
+        for (i in 0 until n step 3) if (r[i] >= 0.9f) {
+            val R = (fb[i * 3].toInt() and 255).toFloat(); val G = (fb[i * 3 + 1].toInt() and 255).toFloat(); val B = (fb[i * 3 + 2].toInt() and 255).toFloat()
+            val m = max(1f, (R + G + B) / 3f); cr.add(R / m); cg.add(G / m); cb.add(B / m)
+        }
+        val ref = floatArrayOf(
+            if (cr.isEmpty()) 1f else pctF(cr.toFloatArray(), 50.0),
+            if (cg.isEmpty()) 1f else pctF(cg.toFloatArray(), 50.0),
+            if (cb.isEmpty()) 1f else pctF(cb.toFloatArray(), 50.0),
+        )
+        // sharp edges of the paper map
+        val grad = Mat(); Imgproc.morphologyEx(gMat, grad, Imgproc.MORPH_GRADIENT, ell(5))
+        val barrier = Mat(); Imgproc.threshold(grad, barrier, 0.10 * P, 1.0, Imgproc.THRESH_BINARY)
+        Imgproc.dilate(barrier, barrier, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+        val bb = bytes(barrier)
+        val near = Mat(); Imgproc.dilate(barrier, near, ell(31)); val nb = bytes(near)
+        // areas reachable from bright paper without crossing a sharp edge
+        val one = Mat(barrier.size(), barrier.type(), Scalar(1.0))
+        val free = Mat(); Core.subtract(one, barrier, free); one.release()
+        val lab = Mat(); val nl = Imgproc.connectedComponents(free, lab, 4, org.opencv.core.CvType.CV_32S)
+        val li = IntArray(n); lab.get(0, 0, li)
+        val good = BooleanArray(nl)
+        for (i in 0 until n) if (r[i] >= 0.9f && bb[i].toInt() == 0) good[li[i]] = true
+        good[0] = false
+        val pm = ByteArray(n)
+        for (i in 0 until n) {
+            val reach = bb[i].toInt() == 0 && good[li[i]]
+            val R = (fb[i * 3].toInt() and 255).toFloat(); val G = (fb[i * 3 + 1].toInt() and 255).toFloat(); val B = (fb[i * 3 + 2].toInt() and 255).toFloat()
+            val m = max(1f, (R + G + B) / 3f)
+            val chd = maxOf(abs(R / m - ref[0]), abs(G / m - ref[1]), abs(B / m - ref[2]))
+            val pic = r[i] < 0.33f || (!reach && r[i] < 0.85f) || (r[i] < 0.75f && chd > 0.08f && nb[i].toInt() != 0)
+            if (pic) pm[i] = 1
+        }
+        val photo = mask8(w, h, pm)
+        Imgproc.morphologyEx(photo, photo, Imgproc.MORPH_CLOSE, ell(5))
+        Imgproc.dilate(photo, photo, ell(5))
+        // drop long thin weakly coloured blobs (shadow edges)
+        val st = Mat(); val cen = Mat(); val lab2 = Mat()
+        val nc = Imgproc.connectedComponentsWithStats(photo, lab2, st, cen, 8, org.opencv.core.CvType.CV_32S)
+        if (nc > 1) {
+            val dist = Mat(); Imgproc.distanceTransform(photo, dist, Imgproc.DIST_L2, 3)
+            val df = floats(dist)
+            val hsv = Mat(); Imgproc.cvtColor(fine, hsv, Imgproc.COLOR_RGB2HSV); val hb = bytes(hsv)
+            val l2 = IntArray(n); lab2.get(0, 0, l2)
+            val mx = FloatArray(nc); val ss = DoubleArray(nc)
+            for (i in 0 until n) { val l = l2[i]; if (l > 0) { if (df[i] > mx[l]) mx[l] = df[i]; ss[l] += (hb[i * 3 + 1].toInt() and 255).toDouble() } }
+            val keep = BooleanArray(nc)
+            for (l in 1 until nc) {
+                val area = st.get(l, Imgproc.CC_STAT_AREA)[0]
+                val elong = area / (Math.PI * max(1f, mx[l]).let { it * it })
+                val sat = ss[l] / max(1.0, area)
+                keep[l] = !(elong > 4.5 && sat < 45.0)
+            }
+            val out = ByteArray(n) { if (l2[it] > 0 && keep[l2[it]]) 1 else 0 }
+            photo.put(0, 0, out)
+            dist.release(); hsv.release()
+        }
+        listOf(gMat, grad, barrier, near, free, lab, st, cen, lab2).forEach { it.release() }
+        return photo
+    }
+
+    /**
+     * Shadow removal by background normalisation, built to leave no trace of the shadow:
+     * 1. Noise is removed first (stronger inside shadows), so the brightening does not amplify it.
+     * 2. The paper's lighting map is made by a closing (removes the ink without moving the edges of shadows,
+     *    so there is no band along a shadow's edge).
+     * 3. Pictures are told apart from shadows ([pictureMask]); under pictures the lighting is rebuilt from the
+     *    surrounding paper, so photos and black clothes keep their real colours.
+     * 4. The page is divided by the lighting map, the text inside former shadows is darkened back to the same
+     *    black as the rest, and the colour that the shadow left on the paper is neutralised.
      */
     fun shadowFree(src: Mat): Mat {
+        val W = src.cols(); val H = src.rows()
         val den = Mat(); Imgproc.bilateralFilter(src, den, 5, 12.0, 5.0)
-        val sc = minOf(1.0, 700.0 / max(src.cols(), src.rows()))
+        val sc = minOf(1.0, 700.0 / max(W, H))
         val small = Mat(); Imgproc.resize(den, small, Size(), sc, sc, Imgproc.INTER_AREA)
         val fine = Mat()
-        Imgproc.dilate(small, fine, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(9.0, 9.0)))
-        Imgproc.medianBlur(fine, fine, 21)
-        val portrait = small.rows() >= small.cols()
-        val gw = if (portrait) max(4, Math.round(24.0 * small.cols() / small.rows()).toInt()) else 24
-        val gh = if (portrait) 24 else max(4, Math.round(24.0 * small.rows() / small.cols()).toInt())
-        val grid = Mat(); Imgproc.resize(fine, grid, Size(gw.toDouble(), gh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-        val gg = gray(grid)
-        val hsv = Mat(); Imgproc.cvtColor(grid, hsv, Imgproc.COLOR_RGB2HSV)
-        val gb = ByteArray(gw * gh); gg.get(0, 0, gb)
-        val hb = ByteArray(gw * gh * 3); hsv.get(0, 0, hb)
-        val sorted = gb.map { it.toInt() and 255 }.sorted()
-        val paper = sorted[(sorted.size * 0.85).toInt().coerceAtMost(sorted.size - 1)]
-        val bad = ByteArray(gw * gh); var nBad = 0
-        for (i in 0 until gw * gh) {
-            if ((gb[i].toInt() and 255) < 0.78 * paper || (hb[i * 3 + 1].toInt() and 255) > 90) { bad[i] = 1; nBad++ }
-        }
+        Imgproc.morphologyEx(small, fine, Imgproc.MORPH_CLOSE, ell(13))
+        Imgproc.medianBlur(fine, fine, 7)
+        val w = fine.cols(); val h = fine.rows()
+        val photo = pictureMask(fine)
+        // lighting under pictures, from the surrounding paper (32-block grid, paper-only averages, inpainted)
+        val portrait = h >= w
+        val gw = if (portrait) max(4, Math.round(32.0 * w / h).toInt()) else 32
+        val gh = if (portrait) 32 else max(4, Math.round(32.0 * h / w).toInt())
+        val nonp = Mat(); photo.convertTo(nonp, org.opencv.core.CvType.CV_32F, -1.0, 1.0)
+        val fineF = f32(fine)
+        val nonp3 = c3(nonp)
+        val weighted = Mat(); Core.multiply(fineF, nonp3, weighted)
+        val num = Mat(); Imgproc.resize(weighted, num, Size(gw.toDouble(), gh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        val dd = Mat(); Imgproc.resize(nonp, dd, Size(gw.toDouble(), gh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        val ddc = Mat(); Core.max(dd, Scalar(1e-3), ddc)
+        val dd3 = c3(ddc)
+        val gridF = Mat(); Core.divide(num, dd3, gridF)
+        val grid = Mat(); gridF.convertTo(grid, org.opencv.core.CvType.CV_8U)
+        val ddv = floats(dd)
+        val badB = ByteArray(gw * gh) { if (ddv[it] < 0.25f) 1 else 0 }
+        val nBad = badB.count { it.toInt() == 1 }
         val coarseG = Mat()
         if (nBad > 0 && nBad < gw * gh * 0.9) {
-            val mk = Mat(gh, gw, org.opencv.core.CvType.CV_8U); mk.put(0, 0, bad)
+            val mk = mask8(gw, gh, badB)
             org.opencv.photo.Photo.inpaint(grid, mk, coarseG, 3.0, org.opencv.photo.Photo.INPAINT_TELEA); mk.release()
         } else grid.copyTo(coarseG)
-        val coarse = Mat(); Imgproc.resize(coarseG, coarse, small.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
-        Imgproc.GaussianBlur(coarse, coarse, Size(0.0, 0.0), 8.0)
-        val f = f32(fine); val c = f32(coarse)
-        val fg = Mat(); Imgproc.cvtColor(f, fg, Imgproc.COLOR_RGB2GRAY)
-        val cg = Mat(); Imgproc.cvtColor(c, cg, Imgproc.COLOR_RGB2GRAY); Core.max(cg, Scalar(1.0), cg)
-        val ratio = Mat(); Core.divide(fg, cg, ratio)
-        val t = ramp(ratio, 1 / 0.15, -0.72 / 0.15)
+        val coarse = Mat(); Imgproc.resize(coarseG, coarse, fine.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
+        Imgproc.GaussianBlur(coarse, coarse, Size(0.0, 0.0), 6.0)
+        val coarseF = f32(coarse)
+        val t = Mat(); photo.convertTo(t, org.opencv.core.CvType.CV_32F)
+        Imgproc.GaussianBlur(t, t, Size(0.0, 0.0), 3.0)
         val t3 = c3(t)
-        val bg = Mat(); Core.subtract(f, c, bg); Core.multiply(bg, t3, bg); Core.add(c, bg, bg)
-        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 2.0)
-        val bgFull = Mat(); Imgproc.resize(bg, bgFull, src.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        val bg = Mat(); Core.subtract(coarseF, fineF, bg); Core.multiply(bg, t3, bg); Core.add(fineF, bg, bg)
+        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 1.5)
+        // how deep in shadow each place is: 0 = full light, 1 = deep shadow (never inside pictures)
+        val bgg = Mat(); Imgproc.cvtColor(bg, bgg, Imgproc.COLOR_RGB2GRAY)
+        val bv = floats(bgg); val tv = floats(t)
+        val P2 = max(1f, pctF(bv, 85.0))
+        val shadeV = FloatArray(bv.size) { ramp(bv[it] / P2, -1f / 0.45f, 0.92f / 0.45f) * (1f - tv[it]) * 255f }
+        val shadeS = maskF(w, h, shadeV)
+        listOf(small, fine, photo, nonp, fineF, nonp3, weighted, num, dd, ddc, dd3, gridF, grid, coarseG, coarse, coarseF, t, t3, bgg)
+            .forEach { it.release() }
+        // full resolution, 8-bit
+        val bg8s = Mat(); bg.convertTo(bg8s, org.opencv.core.CvType.CV_8U); bg.release()
+        val bgFull = Mat(); Imgproc.resize(bg8s, bgFull, src.size(), 0.0, 0.0, Imgproc.INTER_LINEAR); bg8s.release()
         Core.max(bgFull, Scalar(1.0, 1.0, 1.0), bgFull)
-        val d32 = f32(den); val r = Mat(); Core.divide(d32, bgFull, r, 255.0)
-        val res = Mat(); r.convertTo(res, org.opencv.core.CvType.CV_8U)
-        listOf(den, small, fine, grid, gg, hsv, coarseG, coarse, f, c, fg, cg, ratio, t, t3, bg, bgFull, d32, r).forEach { it.release() }
-        return res
+        val sh8s = Mat(); shadeS.convertTo(sh8s, org.opencv.core.CvType.CV_8U); shadeS.release()
+        val shade = Mat(); Imgproc.resize(sh8s, shade, src.size(), 0.0, 0.0, Imgproc.INTER_LINEAR); sh8s.release()
+        val hasShade = Core.countNonZero(shade) > 0
+        // 1. stronger denoise where it was dark
+        val d = if (hasShade) {
+            val den2 = Mat(); Imgproc.bilateralFilter(src, den2, 7, 24.0, 7.0)
+            lerp8(den, den2, shade).also { den2.release(); den.release() }
+        } else den
+        // 2. divide by the lighting
+        val n = Mat(); Core.divide(d, bgFull, n, 255.0); d.release(); bgFull.release()
+        if (!hasShade) { shade.release(); return n }
+        // 3. darken text inside former shadows back to full black (gamma up to 1.7)
+        val l17 = lut { 255.0 * Math.pow(it / 255.0, 1.7) }
+        val dk = Mat(); Core.LUT(n, l17, dk); l17.release()
+        val n2 = lerp8(n, dk, shade); n.release(); dk.release()
+        // 4. neutralise the shadow's colour on near-paper pixels
+        val hsv = Mat(); Imgproc.cvtColor(n2, hsv, Imgproc.COLOR_RGB2HSV)
+        val hc = ArrayList<Mat>(); Core.split(hsv, hc); hsv.release()
+        val lv = lut { 255.0 * ((it - 150) / 60.0).coerceIn(0.0, 1.0) }
+        val ls = lut { 255.0 * ((120 - it) / 60.0).coerceIn(0.0, 1.0) }
+        val kv = Mat(); Core.LUT(hc[2], lv, kv)
+        val ks = Mat(); Core.LUT(hc[1], ls, ks)
+        lv.release(); ls.release()
+        hc.forEach { it.release() }
+        val k = Mat(); Core.multiply(kv, ks, k, 1.0 / 255.0); Core.multiply(k, shade, k, 1.0 / 255.0)
+        kv.release(); ks.release(); shade.release()
+        val g1 = gray(n2); val g3 = c3(g1); g1.release()
+        val out = lerp8(n2, g3, k)
+        n2.release(); g3.release(); k.release()
+        return out
     }
 
     /** Global white balance: the brightest 30% (the paper) becomes neutral white. For lighting with a colour cast. */
