@@ -1,0 +1,44 @@
+name: Build AI models
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/models/**"
+      - ".github/workflows/models.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.3.1
+          pip install onnx onnxruntime opencv-python-headless gdown numpy
+      - name: Get UVDoc (MIT)
+        run: git clone --depth 1 https://github.com/tanguymagne/UVDoc
+      - name: Build and test models
+        run: python tools/models/build_models.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: models
+          path: dist/
+      - name: Publish models release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: models-v1
+          name: ESMO-Scanner AI models v1
+          body: "On-device AI models: DocAligner (Apache-2.0, DocsaidLab) and UVDoc (MIT, Tanguy Magne)."
+          files: |
+            dist/docaligner_fastvit_t8.onnx
+            dist/docaligner_lcnet100.onnx
+            dist/uvdoc.onnx
+            dist/report.json
+            dist/test_book_unwarped.jpg
