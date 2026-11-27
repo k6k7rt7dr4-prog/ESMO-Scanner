@@ -39,8 +39,11 @@ for name, fid in models.items():
 # ---------------- UVDoc
 sys.path.insert(0, "UVDoc")
 import torch
-from utils import load_model, IMG_SIZE
-model = load_model("UVDoc/model/best_model.pkl"); model.eval()
+from utils import IMG_SIZE
+from model import UVDocnet
+model = UVDocnet(num_filter=32, kernel_size=5)
+model.load_state_dict(torch.load("UVDoc/model/best_model.pkl", map_location="cpu")["model_state"])
+model.eval()
 W, H = IMG_SIZE  # cv2.resize size = (488, 712)
 dummy = torch.zeros(1, 3, H, W)
 p = f"{out}/uvdoc.onnx"
