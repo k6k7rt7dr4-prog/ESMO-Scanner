@@ -270,7 +270,8 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
     fun startReview() {
         val list = shots.toList()
         if (list.isEmpty()) return
-        val detectEdges = autoCrop
+        // Counting looks at objects, not a sheet of paper: keep the whole frame.
+        val detectEdges = autoCrop && mode != CamMode.COUNT
         scope.launch {
             try {
                 val refined = withContext(Dispatchers.Default) {
