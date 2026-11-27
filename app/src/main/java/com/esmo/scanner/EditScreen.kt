@@ -66,10 +66,12 @@ fun EditScreen(id: String, page: String, a: Actions) {
         }
     }
 
+    var edges by remember { mutableStateOf(Cv.cleanEdges) }
+    val edges0 = remember { Cv.cleanEdges }
     var aiReady by remember { mutableStateOf(AiShadow.ready()) }
     var askAi by remember { mutableStateOf(false) }
     // Small copy of the page rendered with every filter, for the filter strip.
-    val thumbs by produceState<Map<Filter, ImageBitmap>>(emptyMap(), base, aiReady) {
+    val thumbs by produceState<Map<Filter, ImageBitmap>>(emptyMap(), base, aiReady, edges) {
         val b = base ?: return@produceState
         val small = withContext(Dispatchers.Default) {
             val sc = 220f / maxOf(b.width, b.height)
@@ -82,7 +84,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
             value = m.toMap()
         }
     }
-    val preview by produceState<ImageBitmap?>(null, base, filter, strength, rot) {
+    val preview by produceState<ImageBitmap?>(null, base, filter, strength, rot, edges) {
         val b = base
         value = if (b == null) null else withContext(Dispatchers.Default) {
             var x = Cv.apply(b, filter, strength)
@@ -90,7 +92,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
             x.asImageBitmap()
         }
     }
-    val changed = src?.let { it.filter != filter || (filter != Filter.ORIGINAL && it.strength != strength) || it.rot != rot } ?: false
+    val changed = src?.let { it.filter != filter || (filter != Filter.ORIGINAL && it.strength != strength) || it.rot != rot } ?: false || edges != edges0
 
     fun save() {
         val s0 = src ?: return
@@ -195,6 +197,9 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 ToolBtn(Icons.Filled.Crop, stringResource(R.string.crop)) { a.back(); a.go(Scr.Crop(d.id, page)) }
                 ToolBtn(Icons.Filled.RotateLeft, stringResource(R.string.rotate_left)) { rot -= 90 }
                 ToolBtn(Icons.Filled.RotateRight, stringResource(R.string.rotate_right)) { rot += 90 }
+                ToolBtnSel(Icons.Filled.BorderClear, stringResource(R.string.clean_edges), edges) {
+                    edges = !edges; Prefs.setCleanEdges(ctx, edges)
+                }
                 ToolBtn(Icons.Filled.Draw, stringResource(R.string.annotate)) { a.back(); a.go(Scr.Annotate(d.id, page)) }
                 ToolBtn(Icons.Filled.AutoStories, stringResource(R.string.split_book)) { askSplit = true }
                 ToolBtn(Icons.Filled.AutoFixHigh, stringResource(R.string.ai_flatten)) { if (Dewarp.ready()) flattenAi() else askFlat = true }

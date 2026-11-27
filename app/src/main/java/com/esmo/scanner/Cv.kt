@@ -67,37 +67,248 @@ object Cv {
 
     private fun odd(v: Int) = if (v % 2 == 0) v + 1 else v
 
+    /** Removes page borders (table, book edge, curled corner) after filtering. Set from Prefs. */
+    @Volatile var cleanEdges = true
+
+    private fun pct(g8: Mat, p: Double): Double {
+        val sc = minOf(1.0, 400.0 / max(g8.cols(), g8.rows()))
+        val s = Mat(); Imgproc.resize(g8, s, Size(), sc, sc, Imgproc.INTER_AREA)
+        val buf = ByteArray((s.total() * s.channels()).toInt()); s.get(0, 0, buf); s.release()
+        val h = IntArray(256); for (v in buf) h[v.toInt() and 255]++
+        val target = p / 100.0 * buf.size
+        var acc = 0
+        for (i in 0 until 256) { acc += h[i]; if (acc >= target) return i.toDouble() }
+        return 255.0
+    }
+
+    private fun f32(m: Mat): Mat { val o = Mat(); m.convertTo(o, org.opencv.core.CvType.CV_32F); return o }
+    private fun c3(m1: Mat): Mat { val o = Mat(); Core.merge(listOf(m1, m1, m1), o); return o }
+    /** clip(a*x+b, 0, 1) on a float mat. */
+    private fun ramp(x: Mat, a: Double, b: Double): Mat {
+        val o = Mat(); x.convertTo(o, -1, a, b)
+        Core.min(o, Scalar(1.0), o); Core.max(o, Scalar(0.0), o); return o
+    }
+    /** a + w*(b-a), all CV_32FC3 (w may be 1-channel). Result 8U. */
+    private fun mix(a: Mat, b: Mat, w1: Mat): Mat {
+        val w = if (w1.channels() == 1) c3(w1) else w1
+        val d = Mat(); Core.subtract(b, a, d); Core.multiply(d, w, d); Core.add(a, d, d)
+        val o = Mat(); d.convertTo(o, org.opencv.core.CvType.CV_8U); d.release(); if (w !== w1) w.release(); return o
+    }
+
     /**
-     * Shadow removal by background normalisation: the paper's lighting is estimated at low resolution
-     * (dilate removes the text, median blur smooths it), then every pixel is divided by it.
-     * Shadows and uneven light become flat white paper while ink keeps its colour.
+     * Shadow removal by background normalisation. The bilateral pass first removes sensor noise so the
+     * division does not amplify it. The paper's lighting is estimated twice: a fine estimate (dilate +
+     * median, follows narrow shadows such as the book fold) and a coarse paper-only estimate (blocks
+     * without paper, e.g. photos, are rebuilt from the neighbouring paper). Where the fine estimate is far
+     * darker than the paper around it, it is a dark picture rather than a shadow, so the coarse one is used
+     * and photos keep their real colours instead of being washed out.
      */
     fun shadowFree(src: Mat): Mat {
+        val den = Mat(); Imgproc.bilateralFilter(src, den, 5, 12.0, 5.0)
         val sc = minOf(1.0, 700.0 / max(src.cols(), src.rows()))
-        val small = Mat()
-        Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA)
-        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(7.0, 7.0))
-        val planes = ArrayList<Mat>()
-        val smallPlanes = ArrayList<Mat>()
-        Core.split(src, planes)
-        Core.split(small, smallPlanes)
-        val out = ArrayList<Mat>()
-        for (i in planes.indices) {
-            val bg = Mat()
-            Imgproc.dilate(smallPlanes[i], bg, kernel)
-            Imgproc.medianBlur(bg, bg, 21)
-            val bgFull = Mat()
-            Imgproc.resize(bg, bgFull, planes[i].size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
-            val d = Mat()
-            Core.divide(planes[i], bgFull, d, 255.0)
-            out.add(d)
-            bg.release(); bgFull.release(); planes[i].release(); smallPlanes[i].release()
+        val small = Mat(); Imgproc.resize(den, small, Size(), sc, sc, Imgproc.INTER_AREA)
+        val fine = Mat()
+        Imgproc.dilate(small, fine, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(9.0, 9.0)))
+        Imgproc.medianBlur(fine, fine, 21)
+        val portrait = small.rows() >= small.cols()
+        val gw = if (portrait) max(4, Math.round(24.0 * small.cols() / small.rows()).toInt()) else 24
+        val gh = if (portrait) 24 else max(4, Math.round(24.0 * small.rows() / small.cols()).toInt())
+        val grid = Mat(); Imgproc.resize(fine, grid, Size(gw.toDouble(), gh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        val gg = gray(grid)
+        val hsv = Mat(); Imgproc.cvtColor(grid, hsv, Imgproc.COLOR_RGB2HSV)
+        val gb = ByteArray(gw * gh); gg.get(0, 0, gb)
+        val hb = ByteArray(gw * gh * 3); hsv.get(0, 0, hb)
+        val sorted = gb.map { it.toInt() and 255 }.sorted()
+        val paper = sorted[(sorted.size * 0.85).toInt().coerceAtMost(sorted.size - 1)]
+        val bad = ByteArray(gw * gh); var nBad = 0
+        for (i in 0 until gw * gh) {
+            if ((gb[i].toInt() and 255) < 0.78 * paper || (hb[i * 3 + 1].toInt() and 255) > 90) { bad[i] = 1; nBad++ }
         }
-        val res = Mat()
-        Core.merge(out, res)
-        out.forEach { it.release() }
-        small.release()
+        val coarseG = Mat()
+        if (nBad > 0 && nBad < gw * gh * 0.9) {
+            val mk = Mat(gh, gw, org.opencv.core.CvType.CV_8U); mk.put(0, 0, bad)
+            org.opencv.photo.Photo.inpaint(grid, mk, coarseG, 3.0, org.opencv.photo.Photo.INPAINT_TELEA); mk.release()
+        } else grid.copyTo(coarseG)
+        val coarse = Mat(); Imgproc.resize(coarseG, coarse, small.size(), 0.0, 0.0, Imgproc.INTER_CUBIC)
+        Imgproc.GaussianBlur(coarse, coarse, Size(0.0, 0.0), 8.0)
+        val f = f32(fine); val c = f32(coarse)
+        val fg = Mat(); Imgproc.cvtColor(f, fg, Imgproc.COLOR_RGB2GRAY)
+        val cg = Mat(); Imgproc.cvtColor(c, cg, Imgproc.COLOR_RGB2GRAY); Core.max(cg, Scalar(1.0), cg)
+        val ratio = Mat(); Core.divide(fg, cg, ratio)
+        val t = ramp(ratio, 1 / 0.15, -0.72 / 0.15)
+        val t3 = c3(t)
+        val bg = Mat(); Core.subtract(f, c, bg); Core.multiply(bg, t3, bg); Core.add(c, bg, bg)
+        Imgproc.GaussianBlur(bg, bg, Size(0.0, 0.0), 2.0)
+        val bgFull = Mat(); Imgproc.resize(bg, bgFull, src.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        Core.max(bgFull, Scalar(1.0, 1.0, 1.0), bgFull)
+        val d32 = f32(den); val r = Mat(); Core.divide(d32, bgFull, r, 255.0)
+        val res = Mat(); r.convertTo(res, org.opencv.core.CvType.CV_8U)
+        listOf(den, small, fine, grid, gg, hsv, coarseG, coarse, f, c, fg, cg, ratio, t, t3, bg, bgFull, d32, r).forEach { it.release() }
         return res
+    }
+
+    /** Global white balance: the brightest 30% (the paper) becomes neutral white. For lighting with a colour cast. */
+    private fun whiteBalance(m: Mat): Mat {
+        val g = gray(m)
+        val thr = pct(g, 70.0)
+        val mask = Mat(); Imgproc.threshold(g, mask, thr, 255.0, Imgproc.THRESH_BINARY)
+        mask.convertTo(mask, org.opencv.core.CvType.CV_8U)
+        val mean = Core.mean(m, mask)
+        val ch = ArrayList<Mat>(); Core.split(m, ch)
+        for (i in 0 until 3) ch[i].convertTo(ch[i], -1, 245.0 / max(30.0, mean.`val`[i]), 0.0)
+        val o = Mat(); Core.merge(ch, o)
+        g.release(); mask.release(); ch.forEach { it.release() }
+        return o
+    }
+
+    /** Colour noise ("blotches") removed: chroma is smoothed, brightness detail untouched. */
+    private fun chromaClean(m: Mat): Mat {
+        val y = Mat(); Imgproc.cvtColor(m, y, Imgproc.COLOR_RGB2YCrCb)
+        val ch = ArrayList<Mat>(); Core.split(y, ch)
+        val k = odd(max(3, max(m.cols(), m.rows()) / 300))
+        for (i in 1..2) {
+            Imgproc.medianBlur(ch[i], ch[i], k)
+            Imgproc.GaussianBlur(ch[i], ch[i], Size(0.0, 0.0), k / 2.0)
+        }
+        Core.merge(ch, y)
+        val o = Mat(); Imgproc.cvtColor(y, o, Imgproc.COLOR_YCrCb2RGB)
+        y.release(); ch.forEach { it.release() }
+        return o
+    }
+
+    private fun lut(f: (Int) -> Double): Mat {
+        val l = Mat(1, 256, org.opencv.core.CvType.CV_8U)
+        l.put(0, 0, ByteArray(256) { (f(it).coerceIn(0.0, 255.0) + 0.5).toInt().toByte() })
+        return l
+    }
+
+    private fun sharpen(m: Mat, a: Double): Mat {
+        val b = Mat(); Imgproc.GaussianBlur(m, b, Size(0.0, 0.0), 1.0)
+        val o = Mat(); Core.addWeighted(m, 1 + a, b, -a, 0.0, o); b.release(); return o
+    }
+
+    /** Blurred saturation (0..255 float) at reduced size, scaled back: how "photo-like" each area is. */
+    private fun colourfulness(m: Mat): Mat {
+        val sc = minOf(1.0, 700.0 / max(m.cols(), m.rows()))
+        val s = Mat(); Imgproc.resize(m, s, Size(), sc, sc, Imgproc.INTER_AREA)
+        Imgproc.cvtColor(s, s, Imgproc.COLOR_RGB2HSV)
+        val ch = ArrayList<Mat>(); Core.split(s, ch)
+        val sat = f32(ch[1])
+        Imgproc.GaussianBlur(sat, sat, Size(0.0, 0.0), 7.0)
+        val o = Mat(); Imgproc.resize(sat, o, m.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        s.release(); ch.forEach { it.release() }; sat.release()
+        return o
+    }
+
+    /**
+     * Shared finishing for the colour document filters:
+     * colour-noise removal, levels (paper to white, ink to black, mid-tones darkened by [gamma] so text is
+     * bold), saturation, near-white paper pushed to pure white, and sharpening. Photos (colourful areas)
+     * get a gentler version: no text darkening and no paper whitening, so they keep natural colours.
+     */
+    private fun finish(sf: Mat, gamma: Double, satK: Double, sharp: Double): Mat {
+        val g = gray(sf)
+        val lo = minOf(pct(g, 0.8), 150.0)
+        g.release()
+        val col = colourfulness(sf)
+        // Text path
+        val cc = chromaClean(sf)
+        val lText = lut { 255.0 * Math.pow(((it - lo) / (240.0 - lo)).coerceIn(0.0, 1.0), gamma) }
+        val t = Mat(); Core.LUT(cc, lText, t)
+        val ts = boostSaturation(t, satK)
+        // paper whitening: bright and weakly coloured, away from photos
+        val hsv = Mat(); Imgproc.cvtColor(ts, hsv, Imgproc.COLOR_RGB2HSV)
+        val hc = ArrayList<Mat>(); Core.split(hsv, hc)
+        val v = f32(hc[2]); val s = f32(hc[1])
+        val kv = ramp(v, 1 / 22.0, -222 / 22.0)
+        val ks = ramp(s, -1 / 45.0, 80 / 45.0)
+        val kc = ramp(col, -1 / 60.0, 1.0)
+        val k = Mat(); Core.multiply(kv, ks, k); Core.multiply(k, kc, k)
+        val white = Mat(ts.size(), org.opencv.core.CvType.CV_32FC3, Scalar(255.0, 255.0, 255.0))
+        val ts32 = f32(ts)
+        val pw = mix(ts32, white, k)
+        val text = sharpen(pw, sharp)
+        // Photo path
+        val lPhoto = lut { 255.0 * (it - lo) / (245.0 - lo) }
+        val p = Mat(); Core.LUT(sf, lPhoto, p)
+        val ps = boostSaturation(p, 1.0 + (satK - 1.0) * 0.75)
+        val photo = sharpen(ps, 0.3)
+        val w = ramp(col, 1 / 45.0, -0.2)
+        val a = f32(text); val b = f32(photo)
+        val out = mix(a, b, w)
+        listOf(col, cc, lText, t, ts, hsv, v, s, kv, ks, kc, k, white, ts32, pw, text, lPhoto, p, ps, photo, w, a, b).forEach { it.release() }
+        hc.forEach { it.release() }
+        return out
+    }
+
+    /**
+     * Border cleanup after filtering: (1) dark blobs touching the image border that stay within a thin band
+     * (curled corner, book edge, table) and (2) whole strips along a side that are not paper. Both are
+     * painted white. Content that reaches deeper into the page (photos, coloured bars) is kept.
+     */
+    fun cleanBorders(m: Mat): Mat {
+        val out = m.clone()
+        val sc = minOf(1.0, 1000.0 / max(m.cols(), m.rows()))
+        val sm = Mat(); Imgproc.resize(m, sm, Size(), sc, sc, Imgproc.INTER_AREA)
+        val g = if (sm.channels() == 1) sm.clone() else gray(sm)
+        val w = g.cols(); val h = g.rows()
+        val px = ByteArray(w * h); g.get(0, 0, px)
+        fun at(x: Int, y: Int) = px[y * w + x].toInt() and 255
+        val inner = g.submat(h / 4, 3 * h / 4, w / 4, 3 * w / 4)
+        val paper = pct(inner, 90.0)
+        val erase = Mat.zeros(h, w, org.opencv.core.CvType.CV_8U)
+        // (1) thin dark blobs on the border
+        val dark = Mat(); Imgproc.threshold(g, dark, 0.6 * paper, 255.0, Imgproc.THRESH_BINARY_INV)
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(dark, lab, st, cen, 8, org.opencv.core.CvType.CV_32S)
+        val depth = (0.035 * minOf(w, h)).toInt()
+        val kill = BooleanArray(n)
+        for (i in 1 until n) {
+            val x = st.get(i, 0)[0].toInt(); val y = st.get(i, 1)[0].toInt()
+            val bw = st.get(i, 2)[0].toInt(); val bh = st.get(i, 3)[0].toInt()
+            var d = Int.MAX_VALUE
+            if (x == 0) d = minOf(d, x + bw)
+            if (y == 0) d = minOf(d, y + bh)
+            if (x + bw == w) d = minOf(d, w - x)
+            if (y + bh == h) d = minOf(d, h - y)
+            if (d <= depth) kill[i] = true
+        }
+        if (kill.any { it }) {
+            val li = IntArray(w * h); lab.get(0, 0, li)
+            val eb = ByteArray(w * h) { if (kill[li[it]]) (-1).toByte() else 0.toByte() }
+            erase.put(0, 0, eb)
+        }
+        // (2) non-paper strips along each side (up to 4% inward)
+        fun strip(len: Int, depthMax: Int, value: (Int, Int) -> Int): Int {
+            val a = (len * 0.04).toInt(); val b = (len * 0.96).toInt()
+            var cut = 0
+            val col = IntArray(b - a)
+            for (i in 0 until depthMax) {
+                var darkN = 0
+                for (j in a until b) { val v = value(i, j); col[j - a] = v; if (v < 200) darkN++ }
+                col.sort()
+                if (col[col.size / 2] < 215 || darkN > 0.35 * col.size) cut = i + 1 else break
+            }
+            return cut
+        }
+        val dw = (w * 0.04).toInt(); val dh = (h * 0.04).toInt()
+        val l = strip(h, dw) { i, j -> at(i, j) }
+        val r = strip(h, dw) { i, j -> at(w - 1 - i, j) }
+        val t = strip(w, dh) { i, j -> at(j, i) }
+        val b = strip(w, dh) { i, j -> at(j, h - 1 - i) }
+        val one = Scalar(255.0)
+        if (l > 0) erase.submat(0, h, 0, minOf(w, l + 1)).setTo(one)
+        if (r > 0) erase.submat(0, h, maxOf(0, w - r - 1), w).setTo(one)
+        if (t > 0) erase.submat(0, minOf(h, t + 1), 0, w).setTo(one)
+        if (b > 0) erase.submat(maxOf(0, h - b - 1), h, 0, w).setTo(one)
+        if (Core.countNonZero(erase) > 0) {
+            Imgproc.dilate(erase, erase, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(3.0, 3.0)))
+            val big = Mat(); Imgproc.resize(erase, big, m.size(), 0.0, 0.0, Imgproc.INTER_NEAREST)
+            out.setTo(if (m.channels() == 1) Scalar(255.0) else Scalar(255.0, 255.0, 255.0), big)
+            big.release()
+        }
+        listOf(sm, g, inner, erase, dark, lab, st, cen).forEach { it.release() }
+        return out
     }
 
     private fun blend(a: Mat, b: Mat, s: Float): Mat {
@@ -127,31 +338,30 @@ object Cv {
 
     fun apply(b: Bitmap, f: Filter, strength: Float): Bitmap {
         if (f == Filter.ORIGINAL || !ready) return b
-        val s = strength.coerceIn(0f, 1f)
+        val s = strength.coerceIn(0f, 1f).toDouble()
         val src = toMat(b)
         val res: Mat = when (f) {
             Filter.ORIGINAL -> src.clone()
             Filter.NO_SHADOW -> {
-                val sf = shadowFree(src); val r = blend(src, sf, s); sf.release(); r
+                // Even, neutral paper; strength = how dark and crisp the text gets.
+                val sf = shadowFree(src); val r = finish(sf, 1.0 + 0.3 * s, 1.0, 0.2 + 0.3 * s); sf.release(); r
             }
             Filter.AI_SHADOW -> {
-                val ai = toMat(AiShadow.run(b)); val r = blend(src, ai, s); ai.release(); r
+                val ai = toMat(AiShadow.run(b)); val wb = whiteBalance(ai)
+                val r = finish(wb, 1.0 + 0.35 * s, 1.05, 0.3 + 0.3 * s); ai.release(); wb.release(); r
             }
             Filter.MAGIC -> {
-                val sf = shadowFree(src)
-                val c = Mat()
-                sf.convertTo(c, -1, 1.0 + 0.6 * s, -60.0 * s)
-                val r = boostSaturation(c, 1.0 + 0.6 * s)
-                sf.release(); c.release(); r
+                val sf = shadowFree(src); val r = finish(sf, 1.0 + 0.5 * s, 1.0 + 0.25 * s, 0.4 + 0.6 * s); sf.release(); r
             }
             Filter.ENHANCE -> {
-                val c = Mat(); src.convertTo(c, -1, 1.0 + 0.6 * s, -35.0 * s); c
+                // Keeps the page's natural light, fixes the colour cast and contrast.
+                val wb = whiteBalance(src); val r = finish(wb, 1.0 + 0.35 * s, 1.0 + 0.2 * s, 0.3 + 0.4 * s); wb.release(); r
             }
             Filter.LIGHTEN -> {
-                // Lifts dim light and grey shadows while keeping the colours (shadow-free + gentle brighten).
                 val sf = shadowFree(src)
                 val c = Mat(); sf.convertTo(c, -1, 1.0, 18.0 * s)
-                val r = blend(src, c, s); sf.release(); c.release(); r
+                val wb = whiteBalance(src)
+                val r = blend(wb, c, s.toFloat()); sf.release(); c.release(); wb.release(); r
             }
             Filter.GRAY -> {
                 val sf = shadowFree(src); val g = gray(sf)
@@ -174,7 +384,7 @@ object Cv {
                 val c = Mat(); g.convertTo(c, -1, 1.0 - 0.35 * s, 110.0 * s)
                 sf.release(); g.release(); c
             }
-            Filter.NO_INK -> removeHandwriting(src, s)
+            Filter.NO_INK -> removeHandwriting(src, s.toFloat())
             Filter.WHITEBOARD -> {
                 // Whiteboards, slides and screens: flat white background, vivid marker colours, less glare.
                 val sf = shadowFree(src)
@@ -183,8 +393,9 @@ object Cv {
                 sf.release(); c.release(); r
             }
         }
-        val out = toBmp(res)
-        src.release(); res.release()
+        val fin = if (cleanEdges && f != Filter.LIGHTEN) cleanBorders(res).also { res.release() } else res
+        val out = toBmp(fin)
+        src.release(); fin.release()
         return out
     }
 

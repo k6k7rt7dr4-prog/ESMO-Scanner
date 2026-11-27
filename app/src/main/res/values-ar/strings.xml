@@ -292,6 +292,7 @@
     <string name="ai_flatten">تسطيح بالذكاء الاصطناعي</string>
     <string name="ai_flatten_msg">بيسطّح الصفحات المنحنية أو المطوية بذكاء اصطناعي على الموبايل. بيحمّل الموديل مرة واحدة (حوالي 32 ميجا) وبعدها يشتغل من غير نت.</string>
     <string name="busy_flatten">جاري تسطيح الصفحة…</string>
+    <string name="clean_edges">تنظيف الحواف</string>
     <string-array name="features">
         <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
         <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>

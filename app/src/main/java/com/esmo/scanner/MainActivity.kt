@@ -158,6 +158,11 @@ object Prefs {
     fun setCamMode(c: Context, v: String) = c.getSharedPreferences("esmo", 0).edit().putString("camMode", v).apply()
     fun autoCapture(c: Context) = c.getSharedPreferences("esmo", 0).getBoolean("autoCap", true)
     fun setAutoCapture(c: Context, v: Boolean) = c.getSharedPreferences("esmo", 0).edit().putBoolean("autoCap", v).apply()
+    fun cleanEdges(c: Context) = c.getSharedPreferences("esmo", 0).getBoolean("cleanEdges", true)
+    fun setCleanEdges(c: Context, v: Boolean) {
+        c.getSharedPreferences("esmo", 0).edit().putBoolean("cleanEdges", v).apply()
+        Cv.cleanEdges = v
+    }
 
     /** Text recognition language: "latin" (ML Kit) or "ar" (Tesseract Arabic+English). Defaults to Arabic on Arabic phones. */
     fun ocrLang(c: Context): String = c.getSharedPreferences("esmo", 0).getString("ocr", null)
@@ -190,6 +195,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         Cv.init()
+        Cv.cleanEdges = Prefs.cleanEdges(this)
         Locks.init(this)
         AiShadow.init(this)
         Dewarp.init(this)

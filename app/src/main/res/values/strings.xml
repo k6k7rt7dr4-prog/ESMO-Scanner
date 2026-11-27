@@ -293,6 +293,7 @@ Tap “Scan” to capture your first one.</string>
     <string name="ai_flatten">AI flatten</string>
     <string name="ai_flatten_msg">Straightens curved or folded pages with on-device AI. Downloads the AI model once (about 32 MB), then works offline.</string>
     <string name="busy_flatten">Flattening the page…</string>
+    <string name="clean_edges">Clean edges</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>
