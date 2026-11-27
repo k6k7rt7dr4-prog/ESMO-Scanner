@@ -45,7 +45,11 @@ fun <T : Any> ReorderGrid(
     val scope = rememberCoroutineScope()
     var dragKey by remember { mutableStateOf<String?>(null) }
     var delta by remember { mutableStateOf(Offset.Zero) }
-    val keys by rememberUpdatedState(items.map(key))
+    // Where the dragged cell was laid out before the last move; while the grid still shows it there
+    // (not yet re-laid out), no further move is attempted (prevents the cell flipping back and forth).
+    var pending by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+    val list by rememberUpdatedState(items)
+    val keyOf by rememberUpdatedState(key)
     val move by rememberUpdatedState(onMove)
     val moved by rememberUpdatedState(onMoved)
 
@@ -74,13 +78,17 @@ fun <T : Any> ReorderGrid(
                     }
                     .pointerInput(k) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { dragKey = k; delta = Offset.Zero },
+                            onDragStart = { dragKey = k; delta = Offset.Zero; pending = null },
                             onDrag = { ch, amount ->
                                 ch.consume()
                                 delta += amount
                                 val info = state.layoutInfo
                                 val cur = info.visibleItemsInfo.firstOrNull { it.key == k } ?: return@detectDragGesturesAfterLongPress
+                                val p = pending
+                                if (p != null && cur.offset == p) return@detectDragGesturesAfterLongPress
+                                pending = null
                                 val center = cur.offset.toOffset() + Offset(cur.size.width / 2f, cur.size.height / 2f) + delta
+                                val keys = list.map(keyOf)
                                 val target = info.visibleItemsInfo.firstOrNull {
                                     it.key != k && it.key is String && (it.key as String) in keys && it.hit(center)
                                 }
@@ -91,6 +99,7 @@ fun <T : Any> ReorderGrid(
                                         move(from, to)
                                         // The dragged cell is re-laid out in the target's slot: keep it under the finger.
                                         delta += (cur.offset - target.offset).toOffset()
+                                        pending = cur.offset
                                     }
                                 }
                                 val edge = 120f
@@ -98,8 +107,8 @@ fun <T : Any> ReorderGrid(
                                 if (center.y < edge) scope.launch { state.scrollBy(-24f) }
                                 else if (center.y > viewport - edge) scope.launch { state.scrollBy(24f) }
                             },
-                            onDragEnd = { dragKey = null; delta = Offset.Zero; moved() },
-                            onDragCancel = { dragKey = null; delta = Offset.Zero; moved() },
+                            onDragEnd = { dragKey = null; delta = Offset.Zero; pending = null; moved() },
+                            onDragCancel = { dragKey = null; delta = Offset.Zero; pending = null; moved() },
                         )
                     },
             ) { cell(item, i, dragging) }
