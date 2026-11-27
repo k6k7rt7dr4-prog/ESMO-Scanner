@@ -105,15 +105,53 @@ private fun maxDist(a: FloatArray, b: FloatArray): Float {
     return m
 }
 
+/**
+ * Builds the AI input straight from the camera's YUV planes: samples a 256x256 grid in the upright
+ * orientation and converts to BGR planar 0..1. No intermediate full-size bitmap is created.
+ */
+private fun yuvToInput(img: ImageProxy): Pair<FloatArray, Float> {
+    val n = PageAi.N
+    val yP = img.planes[0]; val uP = img.planes[1]; val vP = img.planes[2]
+    val yb = yP.buffer; val ub = uP.buffer; val vb = vP.buffer
+    val yRs = yP.rowStride; val yPs = yP.pixelStride
+    val uRs = uP.rowStride; val uPs = uP.pixelStride
+    val vRs = vP.rowStride; val vPs = vP.pixelStride
+    val w = img.width; val h = img.height
+    val rot = img.imageInfo.rotationDegrees
+    val plane = n * n
+    val out = FloatArray(3 * plane)
+    for (oy in 0 until n) {
+        val fy = (oy + 0.5f) / n
+        for (ox in 0 until n) {
+            val fx = (ox + 0.5f) / n
+            // upright (fx, fy) -> sensor (sx, sy)
+            val (ux, uy) = when (rot) {
+                90 -> fy to 1f - fx
+                180 -> 1f - fx to 1f - fy
+                270 -> 1f - fy to fx
+                else -> fx to fy
+            }
+            val x = (ux * w).toInt().coerceIn(0, w - 1)
+            val y = (uy * h).toInt().coerceIn(0, h - 1)
+            val yy = (yb.get(y * yRs + x * yPs).toInt() and 255).toFloat()
+            val u = (ub.get((y / 2) * uRs + (x / 2) * uPs).toInt() and 255) - 128f
+            val v = (vb.get((y / 2) * vRs + (x / 2) * vPs).toInt() and 255) - 128f
+            val r = (yy + 1.402f * v).coerceIn(0f, 255f)
+            val g = (yy - 0.344136f * u - 0.714136f * v).coerceIn(0f, 255f)
+            val b = (yy + 1.772f * u).coerceIn(0f, 255f)
+            val i = oy * n + ox
+            out[i] = b / 255f; out[plane + i] = g / 255f; out[2 * plane + i] = r / 255f
+        }
+    }
+    val aspect = if (rot == 90 || rot == 270) h.toFloat() / w else w.toFloat() / h
+    return out to aspect
+}
+
 /** Greyscale page detection on a camera preview frame (Y plane, downsampled, rotated upright). */
 private fun liveFrame(img: ImageProxy): Pair<FloatArray?, Float> {
     if (PageAi.ready) {
-        // AI corners on the colour frame
-        var b = img.toBitmap()
-        val rot = img.imageInfo.rotationDegrees
-        if (rot != 0) b = Img.rotate(b, rot.toFloat())
-        val q = PageAi.detectLive(b)
-        return q to (b.width.toFloat() / b.height)
+        val (input, aspect) = yuvToInput(img)
+        return PageAi.detectLive(input) to aspect
     }
     val p = img.planes[0]
     val buf = p.buffer
@@ -226,7 +264,8 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
         val prev = liveQuad
         if (prev == null) { liveQuad = q; stableSince = now } else {
             val moved = maxDist(prev, q)
-            liveQuad = FloatArray(8) { prev[it] * 0.5f + q[it] * 0.5f }
+            // Tracking: follow big moves instantly, smooth small jitter so the outline stays steady.
+            liveQuad = if (moved > 0.06f) q else FloatArray(8) { prev[it] * 0.6f + q[it] * 0.4f }
             if (moved > 0.025f) stableSince = now
         }
         val aq = armQuad

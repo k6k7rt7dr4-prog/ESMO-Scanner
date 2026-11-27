@@ -26,40 +26,59 @@ object PageAi {
     val ready get() = live != null || accurate != null
 
     fun init(c: Context) {
-        fun load(name: String): ai.onnxruntime.OrtSession? = try {
-            val bytes = c.assets.open(name).use { it.readBytes() }
-            val o = ai.onnxruntime.OrtSession.SessionOptions()
-            o.setIntraOpNumThreads(2)
-            env.createSession(bytes, o)
-        } catch (e: Throwable) {
-            null
+        fun load(name: String, threads: Int): ai.onnxruntime.OrtSession? {
+            val bytes = try { c.assets.open(name).use { it.readBytes() } } catch (e: Throwable) { return null }
+            // XNNPACK: optimised mobile CPU kernels; falls back to the default CPU engine if unavailable.
+            return try {
+                val o = ai.onnxruntime.OrtSession.SessionOptions()
+                o.setIntraOpNumThreads(1)
+                o.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+                env.createSession(bytes, o)
+            } catch (e: Throwable) {
+                try {
+                    val o = ai.onnxruntime.OrtSession.SessionOptions()
+                    o.setIntraOpNumThreads(threads)
+                    env.createSession(bytes, o)
+                } catch (e2: Throwable) {
+                    null
+                }
+            }
         }
-        live = load("docaligner_lcnet100.onnx")
-        accurate = load("docaligner_fastvit_t8.onnx") ?: live
+        val cores = Runtime.getRuntime().availableProcessors()
+        live = load("docaligner_lcnet100.onnx", minOf(2, cores))
+        accurate = load("docaligner_fastvit_t8.onnx", minOf(4, cores)) ?: live
         if (live == null) live = accurate
     }
 
-    /** Corners for a camera frame (fast model). */
-    fun detectLive(b: Bitmap): FloatArray? = live?.let { run(it, b) }
+    const val N = 256
+
+    /** Corners for a camera frame (fast model) from a ready BGR 256x256 planar input. */
+    fun detectLive(input: FloatArray): FloatArray? = live?.let { run(it, input) }
 
     /** Corners for a captured photo (accurate model). */
-    fun detect(b: Bitmap): FloatArray? = (accurate ?: live)?.let { run(it, b) }
+    fun detect(b: Bitmap): FloatArray? = (accurate ?: live)?.let { run(it, toInput(b)) }
 
-    @Synchronized
-    private fun run(s: ai.onnxruntime.OrtSession, b: Bitmap): FloatArray? = try {
-        val n = 256
-        val small = Bitmap.createScaledBitmap(b, n, n, true)
-        val px = IntArray(n * n)
-        small.getPixels(px, 0, n, 0, 0, n, n)
-        val plane = n * n
+    /** The authors feed OpenCV BGR images scaled to 0..1, planar (CHW). */
+    private fun toInput(b: Bitmap): FloatArray {
+        val small = Bitmap.createScaledBitmap(b, N, N, true)
+        val px = IntArray(N * N)
+        small.getPixels(px, 0, N, 0, 0, N, N)
+        val plane = N * N
         val input = FloatArray(3 * plane)
-        // The authors feed OpenCV BGR images scaled to 0..1.
         for (i in 0 until plane) {
             val c = px[i]
             input[i] = (c and 255) / 255f
             input[plane + i] = ((c shr 8) and 255) / 255f
             input[2 * plane + i] = ((c shr 16) and 255) / 255f
         }
+        return input
+    }
+
+    // One lock per model, so the live model never waits for the accurate one.
+    private fun run(s: ai.onnxruntime.OrtSession, input: FloatArray): FloatArray? = synchronized(s) { runLocked(s, input) }
+
+    private fun runLocked(s: ai.onnxruntime.OrtSession, input: FloatArray): FloatArray? = try {
+        val n = N
         val name = s.inputNames.first()
         ai.onnxruntime.OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, 3, n.toLong(), n.toLong())).use { t ->
             s.run(mapOf(name to t)).use { res ->

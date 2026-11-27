@@ -402,22 +402,33 @@ object Cv {
         return r
     }
 
-    /** Centroid (normalised 0..1) of the strongest blob above 0.3 in one corner heatmap. */
+    /**
+     * Corner position (normalised 0..1) from one heatmap: the blob above 0.3 with the most total
+     * heat (not just the biggest), refined to its heat-weighted centre. Busy, colourful pages can
+     * produce weak secondary blobs; the true corner carries the most heat.
+     */
     fun heatPeak(heat: FloatArray, offset: Int, w: Int, h: Int): Pair<Float, Float>? {
-        val m = Mat(h, w, org.opencv.core.CvType.CV_32FC1)
-        m.put(0, 0, heat.copyOfRange(offset, offset + w * h))
-        val bin = Mat()
-        Imgproc.threshold(m, bin, 0.3, 255.0, Imgproc.THRESH_BINARY)
-        bin.convertTo(bin, org.opencv.core.CvType.CV_8UC1)
-        val lab = Mat(); val st = Mat(); val cen = Mat()
-        val n = Imgproc.connectedComponentsWithStats(bin, lab, st, cen)
-        var best = -1; var area = 0.0
-        for (i in 1 until n) { val a = st.get(i, Imgproc.CC_STAT_AREA)[0]; if (a > area) { area = a; best = i } }
-        val r = if (best < 0) null else Pair(
-            ((cen.get(best, 0)[0] + 0.5) / w).toFloat(), ((cen.get(best, 1)[0] + 0.5) / h).toFloat(),
-        )
-        m.release(); bin.release(); lab.release(); st.release(); cen.release()
-        return r
+        val m = Mat(h, w, org.opencv.core.CvType.CV_8UC1)
+        val bin = ByteArray(w * h)
+        for (i in 0 until w * h) if (heat[offset + i] >= 0.3f) bin[i] = 1
+        m.put(0, 0, bin)
+        val lab = Mat()
+        val n = Imgproc.connectedComponents(m, lab)
+        m.release()
+        if (n <= 1) { lab.release(); return null }
+        val la = IntArray(w * h); lab.get(0, 0, la); lab.release()
+        val sum = DoubleArray(n); val sx = DoubleArray(n); val sy = DoubleArray(n)
+        for (i in 0 until w * h) {
+            val l = la[i]
+            if (l > 0) {
+                val v = heat[offset + i].toDouble()
+                sum[l] += v; sx[l] += v * (i % w); sy[l] += v * (i / w)
+            }
+        }
+        var best = 1
+        for (l in 2 until n) if (sum[l] > sum[best]) best = l
+        if (sum[best] <= 0) return null
+        return Pair(((sx[best] / sum[best] + 0.5) / w).toFloat(), ((sy[best] / sum[best] + 0.5) / h).toFloat())
     }
 
     /** A usable page outline: convex, clockwise-ish, and covering at least 5% of the frame. */
@@ -515,6 +526,116 @@ object Cv {
         }
     }
 
+    /**
+     * Snaps an approximate page outline (from the AI) onto the real paper edges. Each side is moved
+     * within a small band to the position that maximises edge strength x colour difference between
+     * just-inside and just-outside the line (so printed lines, tables and pictures inside the page are
+     * ignored: both of their sides are "page"). Corners are the intersections of the refined sides.
+     * A side only moves if it is clearly better; a corner never jumps outside the search band.
+     */
+    fun refineQuad(b: Bitmap, q: FloatArray): FloatArray {
+        if (!ready) return q
+        return try {
+            val src = toMat(b)
+            val sc = minOf(1.0, 1000.0 / max(src.cols(), src.rows()))
+            val small = Mat(); Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA); src.release()
+            val w = small.cols(); val h = small.rows()
+            val g = gray(small); val gf = Mat(); g.convertTo(gf, org.opencv.core.CvType.CV_32F); g.release()
+            Imgproc.GaussianBlur(gf, gf, Size(0.0, 0.0), 1.2)
+            val col = Mat(); small.convertTo(col, org.opencv.core.CvType.CV_32FC3); small.release()
+            Imgproc.GaussianBlur(col, col, Size(0.0, 0.0), 1.5)
+            val gxM = Mat(); val gyM = Mat()
+            Imgproc.Sobel(gf, gxM, org.opencv.core.CvType.CV_32F, 1, 0, 3)
+            Imgproc.Sobel(gf, gyM, org.opencv.core.CvType.CV_32F, 0, 1, 3)
+            val gx = FloatArray(w * h); gxM.get(0, 0, gx)
+            val gy = FloatArray(w * h); gyM.get(0, 0, gy)
+            val ca = FloatArray(w * h * 3); col.get(0, 0, ca)
+            gf.release(); col.release(); gxM.release(); gyM.release()
+
+            fun bil(a: FloatArray, x: Float, y: Float): Float {
+                val x0 = x.toInt().coerceIn(0, w - 2); val y0 = y.toInt().coerceIn(0, h - 2)
+                val fx = (x - x0).coerceIn(0f, 1f); val fy = (y - y0).coerceIn(0f, 1f)
+                val i = y0 * w + x0
+                return a[i] * (1 - fx) * (1 - fy) + a[i + 1] * fx * (1 - fy) + a[i + w] * (1 - fx) * fy + a[i + w + 1] * fx * fy
+            }
+            fun bilC(x: Float, y: Float, ch: Int): Float {
+                val x0 = x.toInt().coerceIn(0, w - 2); val y0 = y.toInt().coerceIn(0, h - 2)
+                val fx = (x - x0).coerceIn(0f, 1f); val fy = (y - y0).coerceIn(0f, 1f)
+                val i = (y0 * w + x0) * 3 + ch
+                return ca[i] * (1 - fx) * (1 - fy) + ca[i + 3] * fx * (1 - fy) + ca[i + 3 * w] * (1 - fx) * fy + ca[i + 3 * w + 3] * fx * fy
+            }
+            val kk = maxOf(4f, 0.008f * minOf(w, h))
+            val n = 48
+            fun score(ax: Float, ay: Float, bx: Float, by: Float): Float {
+                val dx = bx - ax; val dy = by - ay
+                val len = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1e-3f)
+                val nx = -dy / len; val ny = dx / len
+                var grad = 0f
+                val diff = FloatArray(3)
+                for (k in 0 until n) {
+                    val t = 0.08f + 0.84f * k / (n - 1)
+                    val x = ax + dx * t; val y = ay + dy * t
+                    grad += kotlin.math.abs(bil(gx, x, y) * nx + bil(gy, x, y) * ny)
+                    for (ch in 0 until 3) diff[ch] += bilC(x + nx * kk, y + ny * kk, ch) - bilC(x - nx * kk, y - ny * kk, ch)
+                }
+                val con = kotlin.math.sqrt(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]) / n
+                return grad / n * con
+            }
+            val px = FloatArray(8) { if (it % 2 == 0) q[it] * w else q[it] * h }
+            val r = maxOf(4, (0.04f * minOf(w, h)).toInt())
+            val lines = Array(4) { FloatArray(4) }
+            for (i in 0 until 4) {
+                val ax = px[2 * i]; val ay = px[2 * i + 1]
+                val bx = px[2 * ((i + 1) % 4)]; val by = px[2 * ((i + 1) % 4) + 1]
+                val dx = bx - ax; val dy = by - ay
+                val len = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1e-3f)
+                val nx = -dy / len; val ny = dx / len
+                val base = score(ax, ay, bx, by)
+                var best = base; var b0 = 0f; var b1 = 0f
+                var d0 = -r
+                while (d0 <= r) {
+                    var d1 = -r
+                    while (d1 <= r) {
+                        val v = score(ax + nx * d0, ay + ny * d0, bx + nx * d1, by + ny * d1)
+                        if (v > best) { best = v; b0 = d0.toFloat(); b1 = d1.toFloat() }
+                        d1 += 2
+                    }
+                    d0 += 2
+                }
+                val c0 = b0; val c1 = b1
+                var f0 = c0 - 2f
+                while (f0 <= c0 + 2f) {
+                    var f1 = c1 - 2f
+                    while (f1 <= c1 + 2f) {
+                        val v = score(ax + nx * f0, ay + ny * f0, bx + nx * f1, by + ny * f1)
+                        if (v > best) { best = v; b0 = f0; b1 = f1 }
+                        f1 += 0.5f
+                    }
+                    f0 += 0.5f
+                }
+                if (best < base * 1.15f) { b0 = 0f; b1 = 0f }
+                lines[i] = floatArrayOf(ax + nx * b0, ay + ny * b0, bx + nx * b1, by + ny * b1)
+            }
+            val out = FloatArray(8)
+            for (i in 0 until 4) {
+                val l1 = lines[(i + 3) % 4]; val l2 = lines[i]
+                val rx = l1[2] - l1[0]; val ry = l1[3] - l1[1]
+                val sx = l2[2] - l2[0]; val sy = l2[3] - l2[1]
+                val den = rx * sy - ry * sx
+                var cx = px[2 * i]; var cy = px[2 * i + 1]
+                if (kotlin.math.abs(den) > 1e-6f) {
+                    val t = ((l2[0] - l1[0]) * sy - (l2[1] - l1[1]) * sx) / den
+                    val ix = l1[0] + t * rx; val iy = l1[1] + t * ry
+                    if (kotlin.math.hypot(ix - cx, iy - cy) <= r * 1.5f) { cx = ix; cy = iy }
+                }
+                out[2 * i] = (cx / w).coerceIn(0f, 1f); out[2 * i + 1] = (cy / h).coerceIn(0f, 1f)
+            }
+            if (validQuad(out)) out else q
+        } catch (e: Throwable) {
+            q
+        }
+    }
+
     private fun hullOf(c: MatOfPoint): MatOfPoint {
         val idx = MatOfInt()
         Imgproc.convexHull(c, idx)
@@ -549,7 +670,7 @@ object Cv {
      * follow real edges. Returns tl,tr,br,bl normalised 0..1, or null.
      */
     fun detect(b: Bitmap): FloatArray? {
-        PageAi.detect(b)?.let { return it }
+        PageAi.detect(b)?.let { return refineQuad(b, it) }
         if (!ready) return null
         return try {
             detectInner(b)
