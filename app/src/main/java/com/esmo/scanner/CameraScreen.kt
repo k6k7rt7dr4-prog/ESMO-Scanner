@@ -151,7 +151,7 @@ private fun yuvToInput(img: ImageProxy): Pair<FloatArray, Float> {
 private fun liveFrame(img: ImageProxy): Pair<FloatArray?, Float> {
     if (PageAi.ready) {
         val (input, aspect) = yuvToInput(img)
-        return PageAi.detectLive(input) to aspect
+        return PageAi.detectLive(input, aspect) to aspect
     }
     val p = img.planes[0]
     val buf = p.buffer
@@ -184,11 +184,17 @@ private fun liveFrame(img: ImageProxy): Pair<FloatArray?, Float> {
     return q to aspect
 }
 
+/** Live outline tracking state that does not need to redraw the screen. */
+private class LiveTrack {
+    var pending: FloatArray? = null
+    var rejects = 0
+}
+
 @Composable
 fun CameraScreen(target: String?, startMode: String?, a: Actions) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val main = remember { ContextCompat.getMainExecutor(ctx) }
     val worker = remember { Executors.newSingleThreadExecutor() }
     val analyzer = remember { Executors.newSingleThreadExecutor() }
@@ -232,6 +238,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
     var armed by remember { mutableStateOf(true) }
     var armQuad by remember { mutableStateOf<FloatArray?>(null) }
     var stableProgress by remember { mutableFloatStateOf(0f) }
+    val track = remember { LiveTrack() }
 
     val sel43 = remember {
         ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
@@ -257,16 +264,33 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
         val now = SystemClock.uptimeMillis()
         if (q == null) {
             misses++
-            if (misses > 5) { liveQuad = null; stableSince = now; armed = true }
+            if (misses > 6) { liveQuad = null; stableSince = now; armed = true; track.pending = null }
             return
         }
         misses = 0
         val prev = liveQuad
-        if (prev == null) { liveQuad = q; stableSince = now } else {
+        if (prev == null) {
+            // A new outline is shown only once two frames agree, so a one-frame false detection never flashes.
+            val p = track.pending
+            if (p != null && maxDist(p, q) < 0.05f) { liveQuad = q; stableSince = now; track.pending = null }
+            else track.pending = q
+        } else {
             val moved = maxDist(prev, q)
-            // Tracking: follow big moves instantly, smooth small jitter so the outline stays steady.
-            liveQuad = if (moved > 0.06f) q else FloatArray(8) { prev[it] * 0.6f + q[it] * 0.4f }
-            if (moved > 0.025f) stableSince = now
+            if (moved > 0.06f) {
+                // A big jump is believed only when the next frame confirms it (or the phone keeps moving):
+                // single-frame jumps of one corner are what made the outline flicker.
+                val p = track.pending
+                track.rejects++
+                if ((p != null && maxDist(p, q) < 0.04f) || track.rejects >= 4) {
+                    liveQuad = q; track.pending = null; track.rejects = 0; stableSince = now
+                } else track.pending = q
+            } else {
+                track.pending = null; track.rejects = 0
+                // Smooth: steady hands get a heavy filter (no tremor), small real moves follow quickly.
+                val k = if (moved < 0.012f) 0.25f else 0.5f
+                liveQuad = FloatArray(8) { prev[it] * (1 - k) + q[it] * k }
+                if (moved > 0.025f) stableSince = now
+            }
         }
         val aq = armQuad
         if (!armed && (aq == null || maxDist(aq, q) > 0.08f)) { armed = true; stableSince = now }
@@ -293,7 +317,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                         preview, capture, analysis,
                     )
                 } catch (e: Exception) {
-                    toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                    errToast(ctx, e)
                 }
             }, main)
         }
@@ -433,11 +457,18 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                             }
                         }
                         CamMode.COUNT -> {}
-                        else -> list.forEachIndexed { i, s ->
-                            Busy.msg = ctx.getString(R.string.busy_processing, i + 1, list.size)
-                            val orig = Img.decode(s.file, 3000) ?: return@forEachIndexed
-                            val q = s.quad?.takeIf { !it.contentEquals(Cv.FULL) }
-                            Store.addOriginal(doc, orig, PageSrc("", q, 0, f, st))
+                        else -> {
+                            // Two pages processed at a time; pages are added in order.
+                            Busy.msg = ctx.getString(R.string.busy_processing, 1, list.size)
+                            inPairs(list, w@{ s ->
+                                val orig = Img.decode(s.file, 3000) ?: return@w null
+                                val q = s.quad?.takeIf { !it.contentEquals(Cv.FULL) }
+                                val ps = PageSrc("", q, 0, f, st)
+                                Triple(orig, ps, Store.renderFrom(orig, ps))
+                            }) { i, _, r ->
+                                Busy.msg = ctx.getString(R.string.busy_processing, minOf(i + 2, list.size), list.size)
+                                if (r != null) Store.addRendered(doc, r.first, r.second, r.third)
+                            }
                         }
                     }
                     Store.save(doc)
@@ -471,7 +502,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     else -> { a.back(); a.go(Scr.DocS(doc.id)) }
                 }
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }
@@ -746,7 +777,7 @@ private fun ShotThumb(s: Shot, modifier: Modifier) {
 @Composable
 private fun PdfReadyDialog(d: Doc, pdf: File, a: Actions, onDone: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     AlertDialog(
         onDismissRequest = {},
         icon = { Icon(Icons.Filled.PictureAsPdf, null) },

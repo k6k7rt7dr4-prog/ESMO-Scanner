@@ -330,17 +330,23 @@ object Cv {
         val o = Mat(); Core.addWeighted(m, 1 + a, b, -a, 0.0, o); b.release(); return o
     }
 
-    /** Blurred saturation (0..255 float) at reduced size, scaled back: how "photo-like" each area is. */
+    /** Blurred saturation (0..255, 8-bit) at reduced size, scaled back: how "photo-like" each area is. */
     private fun colourfulness(m: Mat): Mat {
         val sc = minOf(1.0, 700.0 / max(m.cols(), m.rows()))
         val s = Mat(); Imgproc.resize(m, s, Size(), sc, sc, Imgproc.INTER_AREA)
         Imgproc.cvtColor(s, s, Imgproc.COLOR_RGB2HSV)
         val ch = ArrayList<Mat>(); Core.split(s, ch)
-        val sat = f32(ch[1])
+        val sat = ch[1]
         Imgproc.GaussianBlur(sat, sat, Size(0.0, 0.0), 7.0)
         val o = Mat(); Imgproc.resize(sat, o, m.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
-        s.release(); ch.forEach { it.release() }; sat.release()
+        s.release(); ch.forEach { it.release() }
         return o
+    }
+
+    /** Applies a 0..1 ramp to an 8-bit mask through a lookup table; result 0..255. */
+    private fun rampLut(m: Mat, f: (Int) -> Double): Mat {
+        val l = lut { 255.0 * f(it).coerceIn(0.0, 1.0) }
+        val o = Mat(); Core.LUT(m, l, o); l.release(); return o
     }
 
     /**
@@ -348,6 +354,7 @@ object Cv {
      * colour-noise removal, levels (paper to white, ink to black, mid-tones darkened by [gamma] so text is
      * bold), saturation, near-white paper pushed to pure white, and sharpening. Photos (colourful areas)
      * get a gentler version: no text darkening and no paper whitening, so they keep natural colours.
+     * Everything runs in 8 bits at full resolution (fast, and little memory, so pages can be processed in parallel).
      */
     private fun finish(sf: Mat, gamma: Double, satK: Double, sharp: Double): Mat {
         val g = gray(sf)
@@ -357,30 +364,28 @@ object Cv {
         // Text path
         val cc = chromaClean(sf)
         val lText = lut { 255.0 * Math.pow(((it - lo) / (240.0 - lo)).coerceIn(0.0, 1.0), gamma) }
-        val t = Mat(); Core.LUT(cc, lText, t)
-        val ts = boostSaturation(t, satK)
+        val t = Mat(); Core.LUT(cc, lText, t); cc.release(); lText.release()
+        val ts = boostSaturation(t, satK); t.release()
         // paper whitening: bright and weakly coloured, away from photos
         val hsv = Mat(); Imgproc.cvtColor(ts, hsv, Imgproc.COLOR_RGB2HSV)
-        val hc = ArrayList<Mat>(); Core.split(hsv, hc)
-        val v = f32(hc[2]); val s = f32(hc[1])
-        val kv = ramp(v, 1 / 22.0, -222 / 22.0)
-        val ks = ramp(s, -1 / 45.0, 80 / 45.0)
-        val kc = ramp(col, -1 / 60.0, 1.0)
-        val k = Mat(); Core.multiply(kv, ks, k); Core.multiply(k, kc, k)
-        val white = Mat(ts.size(), org.opencv.core.CvType.CV_32FC3, Scalar(255.0, 255.0, 255.0))
-        val ts32 = f32(ts)
-        val pw = mix(ts32, white, k)
-        val text = sharpen(pw, sharp)
+        val hc = ArrayList<Mat>(); Core.split(hsv, hc); hsv.release()
+        val kv = rampLut(hc[2]) { (it - 222) / 22.0 }
+        val ks = rampLut(hc[1]) { (80 - it) / 45.0 }
+        hc.forEach { it.release() }
+        val kc = rampLut(col) { 1.0 - it / 60.0 }
+        val k = Mat(); Core.multiply(kv, ks, k, 1.0 / 255.0); Core.multiply(k, kc, k, 1.0 / 255.0)
+        kv.release(); ks.release(); kc.release()
+        val white = Mat(ts.size(), ts.type(), Scalar(255.0, 255.0, 255.0))
+        val pw = lerp8(ts, white, k); ts.release(); white.release(); k.release()
+        val text = sharpen(pw, sharp); pw.release()
         // Photo path
         val lPhoto = lut { 255.0 * (it - lo) / (245.0 - lo) }
-        val p = Mat(); Core.LUT(sf, lPhoto, p)
-        val ps = boostSaturation(p, 1.0 + (satK - 1.0) * 0.75)
-        val photo = sharpen(ps, 0.3)
-        val w = ramp(col, 1 / 45.0, -0.2)
-        val a = f32(text); val b = f32(photo)
-        val out = mix(a, b, w)
-        listOf(col, cc, lText, t, ts, hsv, v, s, kv, ks, kc, k, white, ts32, pw, text, lPhoto, p, ps, photo, w, a, b).forEach { it.release() }
-        hc.forEach { it.release() }
+        val p = Mat(); Core.LUT(sf, lPhoto, p); lPhoto.release()
+        val ps = boostSaturation(p, 1.0 + (satK - 1.0) * 0.75); p.release()
+        val photo = sharpen(ps, 0.3); ps.release()
+        val w = rampLut(col) { it / 45.0 - 0.2 }; col.release()
+        val out = lerp8(text, photo, w)
+        text.release(); photo.release(); w.release()
         return out
     }
 
@@ -757,11 +762,12 @@ object Cv {
     }
 
     /**
-     * Corner position (normalised 0..1) from one heatmap: the blob above 0.3 with the most total
-     * heat (not just the biggest), refined to its heat-weighted centre. Busy, colourful pages can
-     * produce weak secondary blobs; the true corner carries the most heat.
+     * Corner from one heatmap: the blob above 0.3 with the most total heat (not just the biggest),
+     * refined to its heat-weighted centre. Returns [x, y, confidence] (normalised 0..1; confidence is the
+     * blob's peak heat). Busy, colourful pages can produce weak secondary blobs; the true corner carries the
+     * most heat.
      */
-    fun heatPeak(heat: FloatArray, offset: Int, w: Int, h: Int): Pair<Float, Float>? {
+    fun heatPeak(heat: FloatArray, offset: Int, w: Int, h: Int): FloatArray? {
         val m = Mat(h, w, org.opencv.core.CvType.CV_8UC1)
         val bin = ByteArray(w * h)
         for (i in 0 until w * h) if (heat[offset + i] >= 0.3f) bin[i] = 1
@@ -771,22 +777,54 @@ object Cv {
         m.release()
         if (n <= 1) { lab.release(); return null }
         val la = IntArray(w * h); lab.get(0, 0, la); lab.release()
-        val sum = DoubleArray(n); val sx = DoubleArray(n); val sy = DoubleArray(n)
+        val sum = DoubleArray(n); val sx = DoubleArray(n); val sy = DoubleArray(n); val pk = FloatArray(n)
         for (i in 0 until w * h) {
             val l = la[i]
             if (l > 0) {
-                val v = heat[offset + i].toDouble()
-                sum[l] += v; sx[l] += v * (i % w); sy[l] += v * (i / w)
+                val v = heat[offset + i]
+                sum[l] += v; sx[l] += v.toDouble() * (i % w); sy[l] += v.toDouble() * (i / w)
+                if (v > pk[l]) pk[l] = v
             }
         }
         var best = 1
         for (l in 2 until n) if (sum[l] > sum[best]) best = l
         if (sum[best] <= 0) return null
-        return Pair(((sx[best] / sum[best] + 0.5) / w).toFloat(), ((sy[best] / sum[best] + 0.5) / h).toFloat())
+        return floatArrayOf(((sx[best] / sum[best] + 0.5) / w).toFloat(), ((sy[best] / sum[best] + 0.5) / h).toFloat(), pk[best])
     }
 
-    /** A usable page outline: convex, clockwise-ish, and covering at least 5% of the frame. */
-    fun validQuad(q: FloatArray): Boolean {
+    /**
+     * Builds the page outline from the four corner detections (TL, TR, BR, BL, each [x, y, confidence]).
+     * If one corner is missing, weak or makes an impossible shape (a glare spot, a hand, the table edge),
+     * it is rebuilt from the other three (the page's opposite sides are close to parallel), so the outline
+     * never collapses into a triangle or a crossed shape.
+     */
+    fun assembleQuad(pts: Array<FloatArray?>, aspect: Float): FloatArray? {
+        val minConf = 0.35f
+        fun quadOf(ps: Array<FloatArray?>) = FloatArray(8) { ps[it / 2]!![it % 2] }
+        if (pts.all { it != null } && pts.all { it!![2] >= minConf }) {
+            val q = quadOf(pts)
+            if (validQuad(q, aspect)) return q
+        }
+        // try rebuilding one corner, weakest first
+        val order = (0 until 4).sortedBy { pts[it]?.get(2) ?: -1f }
+        for (k in order) {
+            val o = (0 until 4).filter { it != k }
+            if (o.any { pts[it] == null || pts[it]!![2] < minConf }) continue
+            val a = pts[(k + 3) % 4]!!; val b = pts[(k + 1) % 4]!!; val c = pts[(k + 2) % 4]!!
+            val rebuilt = floatArrayOf(a[0] + b[0] - c[0], a[1] + b[1] - c[1], minConf)
+            val ps = pts.copyOf(); ps[k] = rebuilt
+            val q = quadOf(ps)
+            if (validQuad(q, aspect)) return q
+        }
+        return null
+    }
+
+    /**
+     * A usable page outline: convex, every corner angle between 35° and 150° (measured in real pixels,
+     * [aspect] = width / height), opposite sides not wildly different, covering at least 5% of the frame.
+     * Rejects the triangles and slivers that appear when one corner jumps to the wrong place.
+     */
+    fun validQuad(q: FloatArray, aspect: Float = 1f): Boolean {
         if (q.size != 8 || q.any { it < -0.05f || it > 1.05f || it.isNaN() }) return false
         for (i in q.indices) q[i] = q[i].coerceIn(0f, 1f)
         var sign = 0
@@ -800,7 +838,25 @@ object Cv {
             if (s != 0) { if (sign == 0) sign = s else if (s != sign) return false }
             area += ax * by - bx * ay
         }
-        return kotlin.math.abs(area) / 2 >= 0.05f
+        if (kotlin.math.abs(area) / 2 < 0.05f) return false
+        val px = FloatArray(8) { if (it % 2 == 0) q[it] * aspect else q[it] }
+        val len = FloatArray(4)
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            len[i] = hypot((px[2 * j] - px[2 * i]).toDouble(), (px[2 * j + 1] - px[2 * i + 1]).toDouble()).toFloat()
+            if (len[i] < 0.02f) return false
+        }
+        if (minOf(len[0], len[2]) / max(len[0], len[2]) < 0.3f) return false
+        if (minOf(len[1], len[3]) / max(len[1], len[3]) < 0.3f) return false
+        for (i in 0 until 4) {
+            val p = (i + 3) % 4; val n = (i + 1) % 4
+            val ux = px[2 * p] - px[2 * i]; val uy = px[2 * p + 1] - px[2 * i + 1]
+            val vx = px[2 * n] - px[2 * i]; val vy = px[2 * n + 1] - px[2 * i + 1]
+            val cos = (ux * vx + uy * vy) / (len[p] * len[i])
+            val deg = Math.toDegrees(kotlin.math.acos(cos.coerceIn(-1f, 1f).toDouble()))
+            if (deg < 35.0 || deg > 150.0) return false
+        }
+        return true
     }
 
     /** Applies a UVDoc sampling grid ([2, gh, gw], values -1..1) to flatten the page at full resolution. */
@@ -984,7 +1040,7 @@ object Cv {
                 }
                 out[2 * i] = (cx / w).coerceIn(0f, 1f); out[2 * i + 1] = (cy / h).coerceIn(0f, 1f)
             }
-            if (validQuad(out)) out else q
+            if (validQuad(out, w.toFloat() / h)) out else q
         } catch (e: Throwable) {
             q
         }

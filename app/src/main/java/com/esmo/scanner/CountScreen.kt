@@ -41,7 +41,7 @@ import kotlin.math.roundToInt
 @Composable
 fun CountScreen(path: String, a: Actions) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     var bmp by remember { mutableStateOf<Bitmap?>(null) }
     val pts = remember { mutableStateListOf<Offset>() }
     var sens by remember { mutableFloatStateOf(0.5f) }

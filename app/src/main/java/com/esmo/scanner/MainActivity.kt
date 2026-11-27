@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -262,7 +263,7 @@ fun LockScreen(onUnlock: () -> Unit) {
 @Composable
 fun MainApp(act: FragmentActivity) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val clip = LocalClipboardManager.current
     val stack = remember { mutableStateListOf<Scr>(Scr.Home) }
     var target by remember { mutableStateOf<String?>(null) }
@@ -313,7 +314,7 @@ fun MainApp(act: FragmentActivity) {
                     go(Scr.DocS(d.id))
                 }
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }
@@ -402,18 +403,27 @@ fun MainApp(act: FragmentActivity) {
 
     val cur = stack.last()
     key(stack.size, cur) {
+        // Work may finish after its screen was closed; its navigation (back/go) is then ignored, so it can
+        // never close the wrong screen.
+        val alive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
+        DisposableEffect(Unit) { onDispose { alive.set(false) } }
+        val ga = Actions(
+            go = { if (alive.get()) actions.go(it) }, back = { if (alive.get()) actions.back() },
+            scan = actions.scan, pickImages = actions.pickImages, pickPdf = actions.pickPdf, qr = actions.qr,
+            mergePdfs = actions.mergePdfs,
+        )
         when (cur) {
-            Scr.Home -> HomeScreen(actions)
-            Scr.Settings -> SettingsScreen(act, actions)
-            is Scr.Camera -> CameraScreen(cur.target, cur.mode, actions)
-            is Scr.DocS -> DocScreen(cur.id, actions)
-            is Scr.Edit -> EditScreen(cur.id, cur.page, actions)
-            is Scr.Crop -> CropScreen(cur.id, cur.page, actions)
-            is Scr.Annotate -> AnnotateScreen(cur.id, cur.page, actions)
-            is Scr.TextS -> TextScreen(cur.id, cur.initial, actions, cur.translate)
-            is Scr.IdPhoto -> IdPhotoScreen(cur.path, actions)
-            is Scr.Count -> CountScreen(cur.path, actions)
-            is Scr.Sign -> SignScreen(cur.id, actions)
+            Scr.Home -> HomeScreen(ga)
+            Scr.Settings -> SettingsScreen(act, ga)
+            is Scr.Camera -> CameraScreen(cur.target, cur.mode, ga)
+            is Scr.DocS -> DocScreen(cur.id, ga)
+            is Scr.Edit -> EditScreen(cur.id, cur.page, ga)
+            is Scr.Crop -> CropScreen(cur.id, cur.page, ga)
+            is Scr.Annotate -> AnnotateScreen(cur.id, cur.page, ga)
+            is Scr.TextS -> TextScreen(cur.id, cur.initial, ga, cur.translate)
+            is Scr.IdPhoto -> IdPhotoScreen(cur.path, ga)
+            is Scr.Count -> CountScreen(cur.path, ga)
+            is Scr.Sign -> SignScreen(cur.id, ga)
         }
     }
 

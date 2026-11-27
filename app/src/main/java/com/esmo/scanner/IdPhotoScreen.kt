@@ -61,7 +61,7 @@ private val BACKGROUNDS = listOf(Color.White, Color(0xFFEDEDED), Color(0xFF3B82C
 @Composable
 fun IdPhotoScreen(path: String, a: Actions) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     var spec by remember { mutableStateOf(PhotoSpec.P35x45) }
     var bg by remember { mutableStateOf(BACKGROUNDS[0]) }
     // person photo (working size), its foreground mask (0..1) and the face box

@@ -132,18 +132,28 @@ object Store {
 
     /** Renders a page from its original with crop, rotation and filter. */
     fun render(orig: File, s: PageSrc, maxDim: Int = 3000): Bitmap? {
-        var b = Img.decode(orig, maxDim) ?: return null
+        val b = Img.decode(orig, maxDim) ?: return null
+        return renderFrom(b, s)
+    }
+
+    /** Crop, rotation and filter applied to an original already in memory. */
+    fun renderFrom(orig: Bitmap, s: PageSrc): Bitmap {
+        var b = orig
         s.quad?.let { q -> b = Cv.warpNorm(b, q) }
         if (s.rot % 360 != 0) b = Img.rotate(b, s.rot.toFloat())
         return Cv.apply(b, s.filter, s.strength)
     }
 
     /** Stores the untouched photo and adds the rendered page. */
-    fun addOriginal(d: Doc, orig: Bitmap, s: PageSrc, at: Int = -1): String {
+    fun addOriginal(d: Doc, orig: Bitmap, s: PageSrc, at: Int = -1): String =
+        addRendered(d, orig, s, renderFrom(orig, s), at)
+
+    /** Adds a page whose rendering was already made (e.g. in parallel). Must be called one page at a time. */
+    @Synchronized
+    fun addRendered(d: Doc, orig: Bitmap, s: PageSrc, out: Bitmap, at: Int = -1): String {
         val on = newName("o_")
         Img.saveJpeg(orig, file(d, on), 95)
         val ps = s.copy(orig = on)
-        val out = render(file(d, on), ps) ?: orig
         val n = addBitmap(d, out, at)
         d.src[n] = ps
         return n
@@ -159,9 +169,15 @@ object Store {
 
     /** Re-renders a page from its original with new settings. Returns the new page name. */
     fun reRender(d: Doc, p: String, s: PageSrc): String? {
+        val out = render(file(d, s.orig), s) ?: return null
+        return commitRender(d, p, s, out)
+    }
+
+    /** Puts an already rendered page in place of [p] (rendering can run in parallel, this cannot). */
+    @Synchronized
+    fun commitRender(d: Doc, p: String, s: PageSrc, out: Bitmap): String? {
         val i = d.pages.indexOf(p)
         if (i < 0) return null
-        val out = render(file(d, s.orig), s) ?: return null
         val n = newName()
         Img.saveJpeg(out, file(d, n))
         d.pages[i] = n

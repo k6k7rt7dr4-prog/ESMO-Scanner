@@ -32,7 +32,7 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
     var lang by remember { mutableStateOf(AppCompatDelegate.getApplicationLocales().toLanguageTags()) }
     var ocr by remember { mutableStateOf(Prefs.ocrLang(ctx)) }
     var defFilter by remember { mutableStateOf(Prefs.lastFilter(ctx)) }
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
 
     fun setOcr(v: String) {
         if (v == "ar" && !ArabicOcr.ready(ctx)) {
@@ -160,7 +160,7 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
                 }
             }
             Text(
-                stringResource(R.string.version_line, "3.3.0"),
+                stringResource(R.string.version_line, "3.4.0"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

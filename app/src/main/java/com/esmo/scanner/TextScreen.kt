@@ -29,7 +29,7 @@ import java.util.Locale
 @Composable
 fun TextScreen(id: String, initial: String?, a: Actions, autoTranslate: Boolean = false) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val clip = LocalClipboardManager.current
     val d = remember { Store.load(id) }
     var text by remember { mutableStateOf(initial ?: d?.ocr ?: "") }
@@ -77,7 +77,7 @@ fun TextScreen(id: String, initial: String?, a: Actions, autoTranslate: Boolean 
                 doc.ocr = r
                 withContext(Dispatchers.IO) { Store.save(doc, false) }
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }

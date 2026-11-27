@@ -168,7 +168,7 @@ fun CropTools(onAuto: () -> Unit, onFull: () -> Unit) {
 @Composable
 fun CropScreen(id: String, page: String, a: Actions) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val d = remember { Store.load(id) }
     if (d == null || page !in d.pages) {
         LaunchedEffect(Unit) { a.back() }
@@ -197,7 +197,7 @@ fun CropScreen(id: String, page: String, a: Actions) {
                 a.back()
                 if (n != null) a.go(Scr.Edit(d.id, n))
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }

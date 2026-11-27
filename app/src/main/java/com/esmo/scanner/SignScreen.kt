@@ -40,7 +40,7 @@ import java.io.File
 @Composable
 fun SignScreen(id: String, a: Actions) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val d = remember { Store.load(id) }
     if (d == null || d.pages.isEmpty()) {
         LaunchedEffect(Unit) { toast(ctx, ctx.getString(R.string.add_page_first)); a.back() }

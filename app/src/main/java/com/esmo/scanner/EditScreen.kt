@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun EditScreen(id: String, page: String, a: Actions) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val d = remember { Store.load(id) }
     if (d == null || page !in d.pages) {
         LaunchedEffect(Unit) { a.back() }
@@ -105,15 +105,16 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 withContext(Dispatchers.IO) {
                     Busy.msg = ctx.getString(R.string.busy_processing, 1, others.size + 1)
                     Store.reRender(d, page, s0.copy(rot = r, filter = f, strength = st))
-                    others.forEachIndexed { i, p ->
-                        Busy.msg = ctx.getString(R.string.busy_processing, i + 2, others.size + 1)
-                        val s = Store.ensureSrc(d, p)
-                        Store.reRender(d, p, s.copy(filter = f, strength = st))
+                    // Other pages: two rendered at a time, saved one by one.
+                    val jobs = others.map { p -> p to Store.ensureSrc(d, p).copy(filter = f, strength = st) }
+                    inPairs(jobs, { (p, s) -> Store.render(Store.file(d, s.orig), s) }) { i, (p, s), out ->
+                        Busy.msg = ctx.getString(R.string.busy_processing, minOf(i + 3, others.size + 1), others.size + 1)
+                        if (out != null) Store.commitRender(d, p, s, out)
                     }
                 }
                 a.back()
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }
@@ -132,7 +133,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 }
                 a.back()
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }
@@ -153,7 +154,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 }
                 a.back()
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }
@@ -167,7 +168,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 val t = Ocr.file(ctx, file)
                 a.go(Scr.TextS(d.id, t))
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }

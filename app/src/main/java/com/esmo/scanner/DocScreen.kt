@@ -39,7 +39,7 @@ import java.util.Collections
 @Composable
 fun DocScreen(id: String, a: Actions) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val rev = Store.rev
     val d = remember(rev, id) { Store.load(id) }
     if (d == null) {
@@ -57,7 +57,7 @@ fun DocScreen(id: String, a: Actions) {
             try {
                 block()
             } catch (e: Exception) {
-                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                errToast(ctx, e)
             } finally {
                 Busy.msg = null
             }

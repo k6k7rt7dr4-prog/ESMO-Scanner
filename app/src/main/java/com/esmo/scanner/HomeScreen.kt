@@ -77,7 +77,7 @@ fun fmtDate(t: Long): String = SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getD
 fun HomeScreen(a: Actions) {
     val ctx = LocalContext.current
     val act = ctx as FragmentActivity
-    val scope = rememberCoroutineScope()
+    val scope = Bg.scope
     val rev = Store.rev
     var q by remember { mutableStateOf("") }
     var folder by remember { mutableStateOf("__all") }
@@ -292,7 +292,7 @@ fun HomeScreen(a: Actions) {
                                 sel.clear()
                                 a.go(Scr.DocS(nd.id))
                             } catch (e: Exception) {
-                                toast(ctx, ctx.getString(R.string.err_generic, e.message ?: ""))
+                                errToast(ctx, e)
                             } finally {
                                 Busy.msg = null
                             }
