@@ -194,7 +194,7 @@ Tap “Scan” to capture your first one.</string>
     <string name="two_pages">2 pages</string>
     <string name="done">Done</string>
     <string name="reorder">Reorder pages</string>
-    <string name="reorder_hint">Long-press a page and drag it to a new position</string>
+    <string name="reorder_hint">Long-press a page and drag it anywhere to reorder</string>
     <string name="t_merge_pdfs">Merge PDFs</string>
     <string name="n_selected">%1$d selected</string>
     <string name="select_all">Select all</string>
@@ -238,6 +238,30 @@ Tap “Scan” to capture your first one.</string>
     <string name="ocr_arabic">Arabic + English</string>
     <string name="ocr_arabic_note">Arabic needs a one-time download of the language data (about 15 MB). After that it works offline.</string>
     <string name="rescan_as">Re-read as:</string>
+    <string name="m_docs">Docs</string>
+    <string name="m_batch">Batch</string>
+    <string name="m_book">Book</string>
+    <string name="m_id">ID card</string>
+    <string name="m_passport">Passport</string>
+    <string name="m_text">To text</string>
+    <string name="m_qr">QR code</string>
+    <string name="retake">Retake</string>
+    <string name="n_pages">%1$d pages</string>
+    <string name="add_more">Add more</string>
+    <string name="pages_hint">Long-press a page and drag it to reorder. Tap a page to adjust its crop.</string>
+    <string name="hint_qr">Tap the shutter to scan a QR code</string>
+    <string name="hint_id_front">Front side of the card</string>
+    <string name="hint_id_back">Now the back side</string>
+    <string name="hint_looking">Looking for the document…</string>
+    <string name="hint_hold">Hold steady…</string>
+    <string name="hint_next_page">Captured — turn to the next page</string>
+    <string name="hint_found">Document found — tap to capture</string>
+    <string name="max_size">Maximum file size</string>
+    <string name="images_jpg">Images (JPG)</string>
+    <string name="tags">Tags</string>
+    <string name="new_tag">New tag</string>
+    <string name="tags_hint">Example: contracts, IDs, invoices</string>
+    <string name="default_filter">Default filter for new scans</string>
     <string-array name="features">
         <item>Continuous book scanning: shoot page after page, with auto-capture timer, straight to PDF</item>
         <item>Automatic page edge detection and perspective crop</item>
@@ -267,6 +291,11 @@ Tap “Scan” to capture your first one.</string>
         <item>Manual crop with magnifier, original photo always kept</item>
         <item>Arabic and English text recognition</item>
         <item>AI shadow removal (on-device)</item>
+        <item>Smart camera: live page outline, auto-capture when steady, all modes in one camera</item>
+        <item>Book mode flattens curved pages</item>
+        <item>Compress PDF to a maximum size</item>
+        <item>Watermark on shared images</item>
+        <item>Tags</item>
         <item>English and Arabic</item>
     </string-array>
     <color name="ic_bg">#111111</color>

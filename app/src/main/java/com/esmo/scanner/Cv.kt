@@ -147,7 +147,10 @@ object Cv {
                 val c = Mat(); src.convertTo(c, -1, 1.0 + 0.6 * s, -35.0 * s); c
             }
             Filter.LIGHTEN -> {
-                val c = Mat(); src.convertTo(c, -1, 1.0 + 0.1 * s, 90.0 * s); c
+                // Lifts dim light and grey shadows while keeping the colours (shadow-free + gentle brighten).
+                val sf = shadowFree(src)
+                val c = Mat(); sf.convertTo(c, -1, 1.0, 18.0 * s)
+                val r = blend(src, c, s); sf.release(); c.release(); r
             }
             Filter.GRAY -> {
                 val sf = shadowFree(src); val g = gray(sf)
@@ -280,6 +283,79 @@ object Cv {
         return r
     }
 
+    private fun smooth(a: FloatArray, k: Int): FloatArray {
+        val r = k / 2
+        val med = FloatArray(a.size) { i ->
+            val lo = maxOf(0, i - r); val hi = minOf(a.size - 1, i + r)
+            val w = a.copyOfRange(lo, hi + 1); w.sort(); w[w.size / 2]
+        }
+        return FloatArray(a.size) { i ->
+            var s = 0f; var n = 0
+            for (j in i - r..i + r) { val jj = j.coerceIn(0, a.size - 1); s += med[jj]; n++ }
+            s / n
+        }
+    }
+
+    /**
+     * Book page flattening: finds the curved top and bottom edges of the paper (pages bulge near
+     * the fold) and remaps every column so both edges become straight. Text lines straighten with them.
+     */
+    fun flattenBook(b: Bitmap): Bitmap {
+        if (!ready) return b
+        return try {
+            val src = toMat(b)
+            val w = src.cols(); val h = src.rows()
+            val sc = minOf(1.0, 800.0 / max(w, h))
+            val small = Mat()
+            Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA)
+            val g = gray(small); small.release()
+            Imgproc.GaussianBlur(g, g, Size(0.0, 0.0), 3.0)
+            val m = Mat()
+            Imgproc.threshold(g, m, 0.0, 255.0, Imgproc.THRESH_BINARY or Imgproc.THRESH_OTSU)
+            g.release()
+            Imgproc.morphologyEx(m, m, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(15.0, 15.0)))
+            val sw = m.cols(); val sh = m.rows()
+            val arr = ByteArray(sw * sh); m.get(0, 0, arr); m.release()
+            val lim = (sh * 0.3).toInt()
+            val top = FloatArray(sw); val bot = FloatArray(sw)
+            for (x in 0 until sw) {
+                var t = 0
+                for (y in 0 until lim) if (arr[y * sw + x].toInt() != 0) { t = y; break }
+                var bt = sh - 1
+                for (y in sh - 1 downTo sh - lim) if (arr[y * sw + x].toInt() != 0) { bt = y; break }
+                top[x] = t.toFloat(); bot[x] = bt.toFloat()
+            }
+            val k = (maxOf(5, sw / 60)) or 1
+            val ts = smooth(top, k); val bs = smooth(bot, k)
+            if (ts.max() - ts.min() < 0.01f * sh && bs.max() - bs.min() < 0.01f * sh) { src.release(); return b }
+            val heights = FloatArray(sw) { bs[it] - ts[it] }.sorted()
+            val ohS = heights[heights.size / 2].toInt().coerceAtLeast(10)
+            // Maps at analysis size (in full-resolution pixel units), then resized natively.
+            val mx = FloatArray(ohS * sw); val my = FloatArray(ohS * sw)
+            for (yy in 0 until ohS) {
+                val t = yy.toFloat() / (ohS - 1)
+                for (x in 0 until sw) {
+                    mx[yy * sw + x] = (x / sc).toFloat()
+                    my[yy * sw + x] = ((ts[x] + t * (bs[x] - ts[x])) / sc).toFloat()
+                }
+            }
+            val mapXs = Mat(ohS, sw, org.opencv.core.CvType.CV_32FC1); mapXs.put(0, 0, mx)
+            val mapYs = Mat(ohS, sw, org.opencv.core.CvType.CV_32FC1); mapYs.put(0, 0, my)
+            val oh = (ohS / sc).toInt()
+            val mapX = Mat(); val mapY = Mat()
+            Imgproc.resize(mapXs, mapX, Size(w.toDouble(), oh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+            Imgproc.resize(mapYs, mapY, Size(w.toDouble(), oh.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+            mapXs.release(); mapYs.release()
+            val out = Mat()
+            Imgproc.remap(src, out, mapX, mapY, Imgproc.INTER_CUBIC, org.opencv.core.Core.BORDER_REPLICATE)
+            val r = toBmp(out)
+            src.release(); out.release(); mapX.release(); mapY.release()
+            r
+        } catch (e: Throwable) {
+            b
+        }
+    }
+
     /** Column (x in pixels) of a book's centre fold: the darkest smoothed column in the middle third. */
     fun gutterX(b: Bitmap): Int {
         if (!ready) return b.width / 2
@@ -366,22 +442,43 @@ object Cv {
         val small = Mat()
         Imgproc.resize(src, small, Size(), sc, sc, Imgproc.INTER_AREA)
         src.release()
+        return detectSmall(small).also { small.release() }
+    }
+
+    /**
+     * Live detection on a small greyscale camera frame (already upright). Cheaper than [detect]:
+     * grey edges only. Returns tl,tr,br,bl normalised, or null.
+     */
+    fun detectGray(g: Mat): FloatArray? {
+        if (!ready) return null
+        return try {
+            detectSmall(g)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun detectSmall(small: Mat): FloatArray? {
         val w = small.cols()
         val h = small.rows()
         val minArea = w * h * 0.12
-        Imgproc.GaussianBlur(small, small, Size(5.0, 5.0), 0.0)
-        val g = gray(small)
+        val blurred = Mat()
+        Imgproc.GaussianBlur(small, blurred, Size(5.0, 5.0), 0.0)
+        val g = if (blurred.channels() == 1) blurred.clone() else gray(blurred)
         val maps = ArrayList<Mat>()
         for ((lo, hi) in listOf(20.0 to 60.0, 40.0 to 120.0, 75.0 to 200.0)) {
             val e = Mat(); Imgproc.Canny(g, e, lo, hi); maps.add(e)
         }
-        val ch = ArrayList<Mat>()
-        Core.split(small, ch)
-        val ce = Mat.zeros(h, w, org.opencv.core.CvType.CV_8UC1)
-        for (c in ch) {
-            val e = Mat(); Imgproc.Canny(c, e, 30.0, 100.0); Core.max(ce, e, ce); e.release(); c.release()
+        if (blurred.channels() == 3) {
+            val ch = ArrayList<Mat>()
+            Core.split(blurred, ch)
+            val ce = Mat.zeros(h, w, org.opencv.core.CvType.CV_8UC1)
+            for (c in ch) {
+                val e = Mat(); Imgproc.Canny(c, e, 30.0, 100.0); Core.max(ce, e, ce); e.release(); c.release()
+            }
+            maps.add(ce)
         }
-        maps.add(ce)
+        blurred.release()
         val all = Mat.zeros(h, w, org.opencv.core.CvType.CV_8UC1)
         for (m in maps) Core.max(all, m, all)
         Imgproc.dilate(all, all, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
@@ -432,7 +529,7 @@ object Cv {
             }
         }
         maps.forEach { it.release() }
-        small.release(); g.release()
+        g.release()
         val p = best ?: return null
         val o = order(p.toList())
         return floatArrayOf(

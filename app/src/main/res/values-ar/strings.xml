@@ -193,7 +193,7 @@
     <string name="two_pages">صفحتين</string>
     <string name="done">تم</string>
     <string name="reorder">ترتيب الصفحات</string>
-    <string name="reorder_hint">اضغط مطولاً على الصفحة واسحبها لمكانها الجديد</string>
+    <string name="reorder_hint">اضغط مطولاً على أي صفحة واسحبها لأي مكان لترتيبها</string>
     <string name="t_merge_pdfs">دمج ملفات PDF</string>
     <string name="n_selected">تم تحديد %1$d</string>
     <string name="select_all">تحديد الكل</string>
@@ -237,6 +237,30 @@
     <string name="ocr_arabic">عربي + إنجليزي</string>
     <string name="ocr_arabic_note">العربي محتاج تحميل بيانات اللغة مرة واحدة (حوالي 15 ميجا)، وبعدها بيشتغل من غير نت.</string>
     <string name="rescan_as">إعادة القراءة كـ:</string>
+    <string name="m_docs">مستند</string>
+    <string name="m_batch">متعدد</string>
+    <string name="m_book">كتاب</string>
+    <string name="m_id">بطاقة</string>
+    <string name="m_passport">جواز سفر</string>
+    <string name="m_text">إلى نص</string>
+    <string name="m_qr">QR</string>
+    <string name="retake">إعادة التصوير</string>
+    <string name="n_pages">%1$d صفحة</string>
+    <string name="add_more">إضافة المزيد</string>
+    <string name="pages_hint">اضغط مطولاً على الصفحة واسحبها لترتيبها. اضغط على الصفحة لتعديل القص.</string>
+    <string name="hint_qr">اضغط زر التصوير لقراءة QR</string>
+    <string name="hint_id_front">الوجه الأمامي للبطاقة</string>
+    <string name="hint_id_back">دلوقتي الوجه الخلفي</string>
+    <string name="hint_looking">جاري البحث عن الورقة…</string>
+    <string name="hint_hold">اثبت…</string>
+    <string name="hint_next_page">اتصورت — اقلب للصفحة اللي بعدها</string>
+    <string name="hint_found">الورقة ظاهرة — اضغط للتصوير</string>
+    <string name="max_size">أقصى حجم للملف</string>
+    <string name="images_jpg">صور (JPG)</string>
+    <string name="tags">الوسوم</string>
+    <string name="new_tag">وسم جديد</string>
+    <string name="tags_hint">مثال: عقود، هويات، فواتير</string>
+    <string name="default_filter">الفلتر الافتراضي للصور الجديدة</string>
     <string-array name="features">
         <item>تصوير متتالي للكتب: صفحة ورا صفحة مع تصوير تلقائي، ويطلع PDF على طول</item>
         <item>كشف حواف الصفحة وقصها وتعديل الميل تلقائيًا</item>
@@ -266,6 +290,11 @@
         <item>قص يدوي بعدسة مكبرة، والصورة الأصلية محفوظة دائمًا</item>
         <item>التعرف على النص العربي والإنجليزي</item>
         <item>إزالة الظل بالذكاء الاصطناعي على الجهاز</item>
+        <item>كاميرا ذكية: تحديد الورقة لحظيًا، تصوير تلقائي عند الثبات، وكل الأوضاع في كاميرا واحدة</item>
+        <item>وضع الكتاب بيسطّح الصفحات المنحنية</item>
+        <item>ضغط PDF لحد أقصى للحجم</item>
+        <item>علامة مائية على الصور المشاركة</item>
+        <item>الوسوم</item>
         <item>إنجليزي وعربي</item>
     </string-array>
 </resources>

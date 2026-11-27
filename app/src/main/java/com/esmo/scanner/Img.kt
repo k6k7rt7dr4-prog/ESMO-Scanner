@@ -142,6 +142,13 @@ object Img {
         return b
     }
 
+    /** Copy of [b] with a diagonal repeated text watermark (Arabic and English supported). */
+    fun watermarked(b: Bitmap, text: String): Bitmap {
+        val out = b.copy(Bitmap.Config.ARGB_8888, true)
+        drawWatermark(Canvas(out), out.width.toFloat(), out.height.toFloat(), text)
+        return out
+    }
+
     fun drawWatermark(c: Canvas, w: Float, h: Float, text: String) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(55, 110, 110, 110)

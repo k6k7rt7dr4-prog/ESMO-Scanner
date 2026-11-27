@@ -47,7 +47,6 @@ fun DocScreen(id: String, a: Actions) {
         return
     }
     var menu by remember { mutableStateOf(false) }
-    var reorder by remember { mutableStateOf(false) }
     var compress by remember { mutableStateOf(false) }
     var fileReady by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var dialog by remember { mutableStateOf("") }
@@ -110,13 +109,8 @@ fun DocScreen(id: String, a: Actions) {
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = a.back) { Icon(Icons.Filled.ArrowBack, stringResource(R.string.back)) } },
-                title = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { dialog = "rename" }) },
                 actions = {
-                    if (reorder) {
-                        TextButton(onClick = { reorder = false }) { Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text(stringResource(R.string.done)) }
-                        return@TopAppBar
-                    }
-                    IconButton(onClick = { reorder = true }, enabled = d.pages.size > 1) { Icon(Icons.Filled.SwapVert, stringResource(R.string.reorder)) }
                     IconButton(onClick = { dialog = "export" }) { Icon(Icons.Filled.PictureAsPdf, "PDF") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
@@ -128,6 +122,10 @@ fun DocScreen(id: String, a: Actions) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.move_folder)) }, leadingIcon = { Icon(Icons.Filled.Folder, null) },
                                 onClick = { menu = false; dialog = "folder" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.tags)) }, leadingIcon = { Icon(Icons.Filled.Sell, null) },
+                                onClick = { menu = false; dialog = "tags" },
                             )
                             DropdownMenuItem(
                                 text = { Text(if (d.fav) stringResource(R.string.fav_remove) else stringResource(R.string.fav_add)) },
@@ -182,11 +180,11 @@ fun DocScreen(id: String, a: Actions) {
                     Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState())
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 ) {
-                    ToolBtn(Icons.Filled.AddAPhoto, stringResource(R.string.add_page)) { a.go(Scr.Batch(d.id)) }
+                    ToolBtn(Icons.Filled.AddAPhoto, stringResource(R.string.add_page)) { a.go(Scr.Camera(d.id)) }
                     ToolBtn(Icons.Filled.AddPhotoAlternate, stringResource(R.string.from_gallery)) { a.pickImages(d.id) }
                     ToolBtn(Icons.Filled.TextFields, stringResource(R.string.extract_text)) { ocrAll() }
-                    ToolBtn(Icons.Filled.Share, stringResource(R.string.share_images)) { Share.files(ctx, Store.files(d), "image/jpeg") }
-                    ToolBtn(Icons.Filled.Download, stringResource(R.string.save_gallery)) { saveImages() }
+                    ToolBtn(Icons.Filled.Share, stringResource(R.string.share_images)) { dialog = "images" }
+                    ToolBtn(Icons.Filled.Download, stringResource(R.string.save_gallery)) { dialog = "images" }
                     ToolBtn(Icons.Filled.Print, stringResource(R.string.print)) { printDoc() }
                     ToolBtn(Icons.Filled.Draw, stringResource(R.string.sign)) { a.go(Scr.Sign(d.id)) }
                     ToolBtn(Icons.Filled.Badge, stringResource(R.string.t_id)) { idCardMerge() }
@@ -194,18 +192,34 @@ fun DocScreen(id: String, a: Actions) {
             }
         },
     ) { pad ->
-        if (reorder) {
-            ReorderList(d, Modifier.padding(pad))
-            return@Scaffold
-        }
-        LazyVerticalGrid(
-            GridCells.Adaptive(150.dp),
-            Modifier.padding(pad).fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            itemsIndexed(d.pages, key = { _, p -> p }) { i, p ->
+        val pages = remember(rev, d.pages.joinToString()) { d.pages.toMutableStateList() }
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            if (pages.size > 1) Text(
+                stringResource(R.string.reorder_hint), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            ReorderGrid(
+                items = pages, key = { it },
+                onMove = { from, to -> pages.add(to, pages.removeAt(from)) },
+                onMoved = {
+                    if (pages.toList() != d.pages) { d.pages.clear(); d.pages.addAll(pages); Store.save(d) }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                footer = {
+                    item {
+                        Card(onClick = { a.go(Scr.Camera(d.id)) }) {
+                            Column(
+                                Modifier.fillMaxWidth().aspectRatio(0.72f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(Icons.Filled.Add, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(stringResource(R.string.add_pages))
+                            }
+                        }
+                    }
+                },
+            ) { p, i, _ ->
                 Card(onClick = { a.go(Scr.Edit(d.id, p)) }) {
                     Box {
                         Thumb(Store.file(d, p), 500, Modifier.fillMaxWidth().aspectRatio(0.72f))
@@ -216,9 +230,6 @@ fun DocScreen(id: String, a: Actions) {
                         ) { Text("${i + 1}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium) }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        IconButton(enabled = i > 0, onClick = {
-                            Collections.swap(d.pages, i, i - 1); Store.save(d)
-                        }) { Icon(Icons.Filled.KeyboardArrowRight, stringResource(R.string.move_earlier)) }
                         IconButton(onClick = {
                             work(ctx.getString(R.string.busy_extract)) {
                                 val nd = withContext(Dispatchers.IO) {
@@ -228,22 +239,8 @@ fun DocScreen(id: String, a: Actions) {
                                 toast(ctx, ctx.getString(R.string.new_doc_created, nd.name))
                             }
                         }) { Icon(Icons.Filled.ContentCut, stringResource(R.string.extract_page)) }
+                        IconButton(onClick = { a.go(Scr.Crop(d.id, p)) }) { Icon(Icons.Filled.Crop, stringResource(R.string.crop)) }
                         IconButton(onClick = { Store.removePage(d, p) }) { Icon(Icons.Filled.Delete, stringResource(R.string.delete_page)) }
-                        IconButton(enabled = i < d.pages.lastIndex, onClick = {
-                            Collections.swap(d.pages, i, i + 1); Store.save(d)
-                        }) { Icon(Icons.Filled.KeyboardArrowLeft, stringResource(R.string.move_later)) }
-                    }
-                }
-            }
-            item {
-                Card(onClick = { a.go(Scr.Batch(d.id)) }) {
-                    Column(
-                        Modifier.fillMaxWidth().aspectRatio(0.72f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(Icons.Filled.Add, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text(stringResource(R.string.add_pages))
                     }
                 }
             }
@@ -328,12 +325,14 @@ fun DocScreen(id: String, a: Actions) {
             var a4 by remember { mutableStateOf(true) }
             var wm by remember { mutableStateOf("") }
             var pw by remember { mutableStateOf("") }
+            // 0 = use quality preset; otherwise maximum size in KB
+            var targetKb by remember { mutableIntStateOf(if (compress) 1024 else 0) }
             fun run(action: String) {
                 dialog = ""
                 compress = false
                 work(ctx.getString(R.string.busy_pdf)) {
                     val f = withContext(Dispatchers.IO) {
-                        val plain = Pdf.export(ctx, d, q, a4, wm)
+                        val plain = if (targetKb > 0) Pdf.exportTarget(ctx, d, targetKb * 1024L, a4, wm) else Pdf.export(ctx, d, q, a4, wm)
                         if (pw.isNotBlank()) Pdf.protect(ctx, plain, pw) else plain
                     }
                     toast(ctx, ctx.getString(R.string.pdf_size, Pdf.sizeLabel(f)))
@@ -354,7 +353,14 @@ fun DocScreen(id: String, a: Actions) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.quality), style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Pdf.Q.entries.forEach { o -> FilterChip(q == o, { q = o }, label = { Text(stringResource(o.label)) }) }
+                            Pdf.Q.entries.forEach { o -> FilterChip(targetKb == 0 && q == o, { q = o; targetKb = 0 }, label = { Text(stringResource(o.label)) }) }
+                        }
+                        Text(stringResource(R.string.max_size), style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(200, 500, 1024, 2048, 5120).forEach { kb ->
+                                FilterChip(targetKb == kb, { targetKb = if (targetKb == kb) 0 else kb },
+                                    label = { Text(if (kb < 1024) "< $kb KB" else "< ${kb / 1024} MB") })
+                            }
                         }
                         Text(stringResource(R.string.page_size), style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -380,6 +386,76 @@ fun DocScreen(id: String, a: Actions) {
                     }
                 },
                 confirmButton = { TextButton(onClick = { dialog = ""; compress = false }) { Text(stringResource(R.string.close)) } },
+            )
+        }
+
+        "images" -> {
+            var wm by remember { mutableStateOf("") }
+            fun images(save: Boolean) {
+                dialog = ""
+                work(ctx.getString(if (save) R.string.busy_gallery else R.string.busy_processing, 1, 1)) {
+                    val files = withContext(Dispatchers.IO) {
+                        if (wm.isBlank()) Store.files(d)
+                        else Store.files(d).mapIndexedNotNull { i, f ->
+                            val b = Img.decode(f, 3000) ?: return@mapIndexedNotNull null
+                            val o = java.io.File(Pdf.exportDir(ctx), "${Pdf.safe(d.name)}_${i + 1}.jpg")
+                            Img.saveJpeg(Img.watermarked(b, wm), o, 90); o
+                        }
+                    }
+                    if (save) {
+                        val n = withContext(Dispatchers.IO) {
+                            files.mapIndexed { i, f -> Share.saveToMedia(ctx, f, "${Pdf.safe(d.name)}_${i + 1}.jpg", "image/jpeg", true) }.count { it }
+                        }
+                        toast(ctx, ctx.getString(R.string.saved_n_images, n))
+                    } else Share.files(ctx, files, "image/jpeg")
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text(stringResource(R.string.images_jpg)) },
+                text = {
+                    OutlinedTextField(
+                        wm, { wm = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.watermark_hint)) },
+                        leadingIcon = { Icon(Icons.Filled.WaterDrop, null) },
+                    )
+                },
+                confirmButton = { TextButton(onClick = { images(false) }) { Text(stringResource(R.string.share)) } },
+                dismissButton = { TextButton(onClick = { images(true) }) { Text(stringResource(R.string.save_gallery)) } },
+            )
+        }
+
+        "tags" -> {
+            val all = remember { (Store.tags() + d.tags).distinct().sorted() }
+            val chosen = remember { d.tags.toMutableStateList() }
+            var nt by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { dialog = "" },
+                title = { Text(stringResource(R.string.tags)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (all.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            all.forEach { t -> FilterChip(t in chosen, { if (t in chosen) chosen.remove(t) else chosen.add(t) }, label = { Text("#$t") }) }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(nt, { nt = it }, Modifier.weight(1f), singleLine = true, label = { Text(stringResource(R.string.new_tag)) })
+                            IconButton(onClick = {
+                                val t = nt.trim().removePrefix("#")
+                                if (t.isNotEmpty() && t !in chosen) chosen.add(t)
+                                nt = ""
+                            }) { Icon(Icons.Filled.Add, stringResource(R.string.new_tag)) }
+                        }
+                        Text(stringResource(R.string.tags_hint), style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val t = nt.trim().removePrefix("#")
+                        if (t.isNotEmpty() && t !in chosen) chosen.add(t)
+                        d.tags.clear(); d.tags.addAll(chosen); Store.save(d, false); dialog = ""
+                    }) { Text(stringResource(R.string.save)) }
+                },
+                dismissButton = { TextButton(onClick = { dialog = "" }) { Text(stringResource(R.string.cancel)) } },
             )
         }
 
@@ -518,57 +594,4 @@ fun parseRanges(s: String, max: Int): List<IntRange>? {
         out.add(r)
     }
     return out
-}
-
-/** Long-press and drag a row to move the page; the new order is saved when the drag ends. */
-@Composable
-private fun ReorderList(d: Doc, modifier: Modifier) {
-    val list = remember(d.pages.joinToString()) { d.pages.toMutableStateList() }
-    var dragKey by remember { mutableStateOf<String?>(null) }
-    var dragOff by remember { mutableFloatStateOf(0f) }
-    val itemH = with(LocalDensity.current) { 104.dp.toPx() }
-    Column(modifier.fillMaxSize()) {
-        Text(
-            stringResource(R.string.reorder_hint), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp, 8.dp),
-        )
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(list, key = { it }) { p ->
-                val dragging = dragKey == p
-                Row(
-                    Modifier.fillMaxWidth().height(104.dp)
-                        .zIndex(if (dragging) 1f else 0f)
-                        .graphicsLayer { translationY = if (dragging) dragOff else 0f; shadowElevation = if (dragging) 16f else 0f }
-                        .background(if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                        .pointerInput(p) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { dragKey = p; dragOff = 0f },
-                                onDrag = { ch, amt ->
-                                    ch.consume()
-                                    dragOff += amt.y
-                                    val i = list.indexOf(p)
-                                    if (dragOff > itemH / 2 && i < list.lastIndex) {
-                                        list.add(i + 1, list.removeAt(i)); dragOff -= itemH
-                                    } else if (dragOff < -itemH / 2 && i > 0) {
-                                        list.add(i - 1, list.removeAt(i)); dragOff += itemH
-                                    }
-                                },
-                                onDragEnd = {
-                                    dragKey = null; dragOff = 0f
-                                    d.pages.clear(); d.pages.addAll(list); Store.save(d)
-                                },
-                                onDragCancel = { dragKey = null; dragOff = 0f },
-                            )
-                        }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("${list.indexOf(p) + 1}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(36.dp))
-                    Thumb(Store.file(d, p), 240, Modifier.size(64.dp, 88.dp).clip(RoundedCornerShape(6.dp)))
-                    Spacer(Modifier.weight(1f))
-                    Icon(Icons.Filled.DragHandle, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
 }

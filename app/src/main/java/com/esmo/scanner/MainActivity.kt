@@ -76,7 +76,7 @@ import java.util.Locale
 sealed interface Scr {
     data object Home : Scr
     data object Settings : Scr
-    data class Batch(val target: String? = null) : Scr
+    data class Camera(val target: String? = null, val mode: String? = null) : Scr
     data class DocS(val id: String) : Scr
     data class Edit(val id: String, val page: String) : Scr
     data class Crop(val id: String, val page: String) : Scr
@@ -85,7 +85,7 @@ sealed interface Scr {
     data class Sign(val id: String) : Scr
 }
 
-/** Modes for Google's smart scanner (single review flow). Continuous book scanning uses Scr.Batch. */
+/** Modes for Google's smart scanner (single review flow). The ESMO camera uses CamMode. */
 enum class ScanMode { NORMAL, ID, OCR, PASSPORT }
 
 class Actions(
@@ -123,6 +123,10 @@ object Prefs {
     fun lastFilter(c: Context): Filter =
         runCatching { Filter.valueOf(c.getSharedPreferences("esmo", 0).getString("filter", "ORIGINAL")!!) }.getOrDefault(Filter.ORIGINAL)
     fun setLastFilter(c: Context, f: Filter) = c.getSharedPreferences("esmo", 0).edit().putString("filter", f.name).apply()
+    fun camMode(c: Context): String = c.getSharedPreferences("esmo", 0).getString("camMode", "DOCS")!!
+    fun setCamMode(c: Context, v: String) = c.getSharedPreferences("esmo", 0).edit().putString("camMode", v).apply()
+    fun autoCapture(c: Context) = c.getSharedPreferences("esmo", 0).getBoolean("autoCap", true)
+    fun setAutoCapture(c: Context, v: Boolean) = c.getSharedPreferences("esmo", 0).edit().putBoolean("autoCap", v).apply()
 
     /** Text recognition language: "latin" (ML Kit) or "ar" (Tesseract Arabic+English). Defaults to Arabic on Arabic phones. */
     fun ocrLang(c: Context): String = c.getSharedPreferences("esmo", 0).getString("ocr", null)
@@ -234,7 +238,7 @@ fun MainApp(act: FragmentActivity) {
         if (stack.size > 1) stack.removeAt(stack.lastIndex) else act.finish()
     }
 
-    fun ingest(uris: List<Uri>) {
+    fun ingest(uris: List<Uri>, autoCrop: Boolean) {
         if (uris.isEmpty()) return
         val t = target
         val m = mode
@@ -256,7 +260,7 @@ fun MainApp(act: FragmentActivity) {
                         val b = Img.loadUri(ctx, uris[1])
                         if (a != null && b != null) Store.addBitmap(doc, Img.idCard(a, b))
                     } else {
-                        uris.forEach { Store.addUri(ctx, doc, it) }
+                        uris.forEach { Store.addUri(ctx, doc, it, autoCrop) }
                     }
                     Store.save(doc)
                     doc
@@ -280,10 +284,10 @@ fun MainApp(act: FragmentActivity) {
     val scanL = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) {
             val res = GmsDocumentScanningResult.fromActivityResultIntent(r.data)
-            ingest(res?.pages?.map { it.imageUri } ?: emptyList())
+            ingest(res?.pages?.map { it.imageUri } ?: emptyList(), false)
         }
     }
-    val imgL = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { ingest(it) }
+    val imgL = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { ingest(it, true) }
     val pdfL = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) scope.launch {
             Busy.msg = ctx.getString(R.string.busy_import_pdf)
@@ -362,7 +366,7 @@ fun MainApp(act: FragmentActivity) {
         when (cur) {
             Scr.Home -> HomeScreen(actions)
             Scr.Settings -> SettingsScreen(act, actions)
-            is Scr.Batch -> BatchScreen(cur.target, actions)
+            is Scr.Camera -> CameraScreen(cur.target, cur.mode, actions)
             is Scr.DocS -> DocScreen(cur.id, actions)
             is Scr.Edit -> EditScreen(cur.id, cur.page, actions)
             is Scr.Crop -> CropScreen(cur.id, cur.page, actions)

@@ -124,7 +124,7 @@ fun EditScreen(id: String, page: String, a: Actions) {
             Busy.msg = ctx.getString(R.string.busy_processing, 1, 1)
             try {
                 withContext(Dispatchers.IO) {
-                    val b = Img.decode(file, 3000) ?: return@withContext
+                    val b = Cv.flattenBook(Img.decode(file, 3000) ?: return@withContext)
                     val gx = Cv.gutterX(b).coerceIn(1, b.width - 1)
                     val left = Bitmap.createBitmap(b, 0, 0, gx, b.height)
                     val right = Bitmap.createBitmap(b, gx, 0, b.width - gx, b.height)

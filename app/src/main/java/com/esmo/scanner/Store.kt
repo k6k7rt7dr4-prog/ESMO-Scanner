@@ -36,6 +36,7 @@ class Doc(
     var fav: Boolean,
     val src: MutableMap<String, PageSrc> = mutableMapOf(),
     var locked: Boolean = false,
+    val tags: MutableList<String> = mutableListOf(),
 )
 
 /** Global "working..." message shown as a progress dialog. */
@@ -82,6 +83,7 @@ object Store {
             id, j.optString("name"), j.optString("folder"), j.optLong("created"), j.optLong("updated"),
             MutableList(arr.length()) { arr.getString(it) }, j.optString("ocr"), j.optBoolean("fav"),
             src, j.optBoolean("locked"),
+            j.optJSONArray("tags")?.let { t -> MutableList(t.length()) { t.getString(it) } } ?: mutableListOf(),
         )
     } catch (e: Exception) {
         null
@@ -100,7 +102,7 @@ object Store {
             .put("name", d.name).put("folder", d.folder)
             .put("created", d.created).put("updated", d.updated)
             .put("pages", JSONArray(d.pages)).put("ocr", d.ocr).put("fav", d.fav)
-            .put("src", so).put("locked", d.locked)
+            .put("src", so).put("locked", d.locked).put("tags", JSONArray(d.tags))
         dir(d.id).mkdirs()
         File(dir(d.id), "meta.json").writeText(j.toString())
         rev++
@@ -123,8 +125,9 @@ object Store {
         return n
     }
 
-    fun addUri(c: Context, d: Doc, u: Uri) {
-        Img.loadUri(c, u)?.let { addOriginal(d, it, PageSrc("")) }
+    /** Imported photos are auto-cropped to the page (adjustable later from the original). */
+    fun addUri(c: Context, d: Doc, u: Uri, autoCrop: Boolean = true) {
+        Img.loadUri(c, u)?.let { addOriginal(d, it, PageSrc("", if (autoCrop) Cv.detect(it) else null)) }
     }
 
     /** Renders a page from its original with crop, rotation and filter. */
@@ -215,6 +218,7 @@ object Store {
     }
 
     fun folders() = all().map { it.folder }.filter { it.isNotBlank() }.distinct().sorted()
+    fun tags() = all().flatMap { it.tags }.distinct().sorted()
 
     fun sizeBytes(): Long = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }

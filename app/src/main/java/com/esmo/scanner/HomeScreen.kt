@@ -83,12 +83,13 @@ fun HomeScreen(a: Actions) {
     var folder by remember { mutableStateOf("__all") }
     val docs = remember(rev) { Store.all() }
     val folders = remember(rev) { Store.folders() }
+    val tags = remember(rev) { Store.tags() }
     val lockedFolders = Locks.folders
     fun folderOpen(f: String) = f.isBlank() || f !in lockedFolders || f in Locks.openFolders
-    val folderLockedView = folder != "__all" && folder != "__fav" && !folderOpen(folder)
+    val folderLockedView = folder != "__all" && folder != "__fav" && !folder.startsWith("#") && !folderOpen(folder)
     val shown = if (folderLockedView) emptyList() else docs.filter { d ->
         folderOpen(d.folder) &&
-            (folder == "__all" || (folder == "__fav" && d.fav) || d.folder == folder) &&
+            (folder == "__all" || (folder == "__fav" && d.fav) || d.folder == folder || (folder.startsWith("#") && folder.drop(1) in d.tags)) &&
             (q.isBlank() || d.name.contains(q, true) || (!d.locked && d.ocr.contains(q, true)))
     }
     val sel = remember { mutableStateListOf<String>() }
@@ -100,11 +101,11 @@ fun HomeScreen(a: Actions) {
     }
 
     val tools = listOf(
-        Tool(Icons.Filled.AutoStories, stringResource(R.string.t_book)) { a.go(Scr.Batch()) },
+        Tool(Icons.Filled.AutoStories, stringResource(R.string.t_book)) { a.go(Scr.Camera(mode = CamMode.BOOK.name)) },
         Tool(Icons.Filled.DocumentScanner, stringResource(R.string.t_smart)) { a.scan(null, ScanMode.NORMAL) },
-        Tool(Icons.Filled.Badge, stringResource(R.string.t_id)) { a.scan(null, ScanMode.ID) },
-        Tool(Icons.Filled.TravelExplore, stringResource(R.string.t_passport)) { a.scan(null, ScanMode.PASSPORT) },
-        Tool(Icons.Filled.TextFields, stringResource(R.string.t_ocr)) { a.scan(null, ScanMode.OCR) },
+        Tool(Icons.Filled.Badge, stringResource(R.string.t_id)) { a.go(Scr.Camera(mode = CamMode.ID.name)) },
+        Tool(Icons.Filled.TravelExplore, stringResource(R.string.t_passport)) { a.go(Scr.Camera(mode = CamMode.PASSPORT.name)) },
+        Tool(Icons.Filled.TextFields, stringResource(R.string.t_ocr)) { a.go(Scr.Camera(mode = CamMode.TEXT.name)) },
         Tool(Icons.Filled.Collections, stringResource(R.string.t_images)) { a.pickImages(null) },
         Tool(Icons.Filled.PictureAsPdf, stringResource(R.string.t_pdf)) { a.pickPdf() },
         Tool(Icons.Filled.MergeType, stringResource(R.string.t_merge_pdfs)) { a.mergePdfs() },
@@ -135,7 +136,7 @@ fun HomeScreen(a: Actions) {
         },
         floatingActionButton = {
             if (sel.isEmpty()) ExtendedFloatingActionButton(
-                onClick = { a.go(Scr.Batch()) },
+                onClick = { a.go(Scr.Camera()) },
                 icon = { Icon(Icons.Filled.CameraAlt, null) },
                 text = { Text(stringResource(R.string.scan)) },
             )
@@ -185,8 +186,11 @@ fun HomeScreen(a: Actions) {
                                 leadingIcon = { Icon(if (f in lockedFolders) Icons.Filled.Lock else Icons.Filled.Folder, null, Modifier.size(18.dp)) },
                             )
                         }
+                        items(tags) { t ->
+                            FilterChip(folder == "#$t", { folder = "#$t" }, label = { Text("#$t") })
+                        }
                     }
-                    if (folder != "__all" && folder != "__fav") {
+                    if (folder != "__all" && folder != "__fav" && !folder.startsWith("#")) {
                         val locked = folder in lockedFolders
                         IconButton(onClick = {
                             if (!canAuth(ctx)) { toast(ctx, ctx.getString(R.string.enable_screen_lock)); return@IconButton }
@@ -334,7 +338,10 @@ fun DocRow(d: Doc, selected: Boolean, selecting: Boolean, onClick: () -> Unit, o
                     stringResource(R.string.pages_date, d.pages.size, fmtDate(d.updated)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (d.folder.isNotBlank()) Text(d.folder, style = MaterialTheme.typography.labelSmall)
+                if (d.folder.isNotBlank() || d.tags.isNotEmpty()) Text(
+                    (listOf(d.folder).filter { it.isNotBlank() } + d.tags.map { "#$it" }).joinToString("  "),
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
                 if (d.ocr.isNotBlank() && !d.locked) Text(
                     stringResource(R.string.has_text), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,

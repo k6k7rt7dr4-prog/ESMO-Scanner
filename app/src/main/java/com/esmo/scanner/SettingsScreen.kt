@@ -5,6 +5,7 @@ package com.esmo.scanner
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -30,6 +31,7 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
     // "" = follow the phone's language
     var lang by remember { mutableStateOf(AppCompatDelegate.getApplicationLocales().toLanguageTags()) }
     var ocr by remember { mutableStateOf(Prefs.ocrLang(ctx)) }
+    var defFilter by remember { mutableStateOf(Prefs.lastFilter(ctx)) }
     val scope = rememberCoroutineScope()
 
     fun setOcr(v: String) {
@@ -102,6 +104,21 @@ fun SettingsScreen(act: FragmentActivity, a: Actions) {
                         stringResource(R.string.ocr_arabic_note), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
                     )
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.FilterBAndW, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.default_filter), fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(Filter.ORIGINAL, Filter.MAGIC, Filter.NO_SHADOW, Filter.LIGHTEN, Filter.GRAY, Filter.BW).forEach { f ->
+                            FilterChip(defFilter == f, { defFilter = f; Prefs.setLastFilter(ctx, f) }, label = { Text(stringResource(f.label)) })
+                        }
+                    }
                 }
             }
             Card(Modifier.fillMaxWidth()) {
