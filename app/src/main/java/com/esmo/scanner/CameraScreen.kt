@@ -341,8 +341,10 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     list.mapIndexed { i, s ->
                         Busy.msg = ctx.getString(R.string.busy_detect, i + 1, list.size)
                         if (!detectEdges) return@mapIndexed s.copy(quad = Cv.FULL)
-                        val found = Img.decode(s.file, 1200)?.let { Cv.detect(it) }
-                        val live = s.quad
+                        val img = Img.decode(s.file, 1200)
+                        val found = img?.let { Cv.detect(it) }
+                        // the live outline gets the same check: it must follow the paper's real edges
+                        val live = s.quad?.let { lq -> if (img != null) Cv.checkQuad(img, lq.copyOf()) else lq }
                         val q = when {
                             found != null && live != null -> if (maxDist(found, live) < 0.1f) found else live
                             found != null -> found

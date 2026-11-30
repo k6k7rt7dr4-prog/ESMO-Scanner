@@ -1080,13 +1080,163 @@ object Cv {
      * follow real edges. Returns tl,tr,br,bl normalised 0..1, or null.
      */
     fun detect(b: Bitmap): FloatArray? {
-        PageAi.detect(b)?.let { return refineQuad(b, it) }
-        if (!ready) return null
-        return try {
-            detectInner(b)
-        } catch (e: Throwable) {
-            null
+        val q = PageAi.detect(b)?.let { refineQuad(b, it) }
+            ?: if (ready) try { detectInner(b) } catch (e: Throwable) { null } else null
+        return if (ready) try { checkQuad(b, q) } catch (e: Throwable) { q } else q
+    }
+
+    /** Paper map of a photo (~600 px): 1 where the page is (paper, plus the ink and pictures it surrounds). */
+    private class PageMap(val w: Int, val h: Int, val pg: ByteArray, val gray: ByteArray)
+
+    private fun pageMap(b: Bitmap): PageMap? {
+        val src = toMat(b)
+        val sc = minOf(1.0, 600.0 / max(src.cols(), src.rows()))
+        val sm = Mat(); Imgproc.resize(src, sm, Size(), sc, sc, Imgproc.INTER_AREA); src.release()
+        Imgproc.GaussianBlur(sm, sm, Size(3.0, 3.0), 0.0)
+        val w = sm.cols(); val h = sm.rows(); val n = w * h
+        val rgb = bytes(sm)
+        val gm = gray(sm); val gb = bytes(gm); gm.release()
+        val hsv = Mat(); Imgproc.cvtColor(sm, hsv, Imgproc.COLOR_RGB2HSV); val hb = bytes(hsv); hsv.release()
+        val vHist = IntArray(256); for (i in 0 until n) vHist[hb[i * 3 + 2].toInt() and 255]++
+        var acc = 0; var v70 = 255
+        for (v in 0 until 256) { acc += vHist[v]; if (acc >= n * 0.7) { v70 = v; break } }
+        // paper colour = median colour of bright, weakly coloured pixels
+        val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
+        for (i in 0 until n step 2) {
+            if ((hb[i * 3 + 2].toInt() and 255) >= v70 && (hb[i * 3 + 1].toInt() and 255) < 60) {
+                rs.add(rgb[i * 3].toInt() and 255); gs.add(rgb[i * 3 + 1].toInt() and 255); bs.add(rgb[i * 3 + 2].toInt() and 255)
+            }
         }
+        if (rs.size < 50) { sm.release(); return null }
+        rs.sort(); gs.sort(); bs.sort()
+        val pr = rs[rs.size / 2]; val pgc = gs[gs.size / 2]; val pb = bs[bs.size / 2]
+        val paper = ByteArray(n)
+        for (i in 0 until n) {
+            val d = maxOf(abs((rgb[i * 3].toInt() and 255) - pr), abs((rgb[i * 3 + 1].toInt() and 255) - pgc), abs((rgb[i * 3 + 2].toInt() and 255) - pb))
+            if (d < 45) paper[i] = 1
+        }
+        sm.release()
+        val pm = mask8(w, h, paper)
+        Imgproc.morphologyEx(pm, pm, Imgproc.MORPH_CLOSE, ell(max(9, (0.04 * max(w, h)).toInt() or 1)))
+        val lab = Mat(); val st = Mat(); val cen = Mat()
+        val nc = Imgproc.connectedComponentsWithStats(pm, lab, st, cen, 4, org.opencv.core.CvType.CV_32S)
+        pm.release()
+        if (nc <= 1) { lab.release(); st.release(); cen.release(); return null }
+        var best = 1
+        for (l in 2 until nc) if (st.get(l, Imgproc.CC_STAT_AREA)[0] > st.get(best, Imgproc.CC_STAT_AREA)[0]) best = l
+        val li = IntArray(n); lab.get(0, 0, li)
+        lab.release(); st.release(); cen.release()
+        return PageMap(w, h, ByteArray(n) { if (li[it] == best) 1 else 0 }, gb)
+    }
+
+    /**
+     * Makes sure an automatic crop follows the paper's real edges and never cuts into the page:
+     * - if the picture's own border is paper (a screenshot, a scan, or a close-up), the page already fills
+     *   the picture: nothing is cropped;
+     * - a side is accepted only if what lies just outside it is not paper; a side that runs through the
+     *   page (along text or a picture) is rejected and the outline is rebuilt from the paper itself;
+     * - when nothing reliable is found, the whole picture is kept rather than losing any text.
+     */
+    fun checkQuad(b: Bitmap, q: FloatArray?): FloatArray? {
+        val pm = pageMap(b) ?: return q
+        val w = pm.w; val h = pm.h
+        // 0. a detected outline whose every side separates two different surfaces (page | table) is real,
+        //    even on a white desk where the table looks almost like paper
+        if (q != null && contrastOk(pm, q)) return q
+        // 1. page fills the picture?
+        val r = max(2, (0.02 * minOf(w, h)).toInt())
+        var ringN = 0; var ringP = 0
+        for (y in 0 until h) for (x in 0 until w) {
+            if (x < r || y < r || x >= w - r || y >= h - r) { ringN++; ringP += pm.pg[y * w + x] }
+        }
+        if (ringP >= 0.85 * ringN) return null
+        // 2. every side must have something other than paper just outside it
+        if (q != null && sidesOk(pm, q)) return q
+        // 3. outline of the paper region itself
+        val fromPaper = quadFromPaper(pm)
+        if (fromPaper != null && sidesOk(pm, fromPaper)) return fromPaper
+        return null
+    }
+
+    private fun sidesOk(pm: PageMap, q: FloatArray): Boolean {
+        val w = pm.w; val h = pm.h
+        val px = DoubleArray(8) { if (it % 2 == 0) q[it] * w.toDouble() else q[it] * h.toDouble() }
+        val cx = (px[0] + px[2] + px[4] + px[6]) / 4; val cy = (px[1] + px[3] + px[5] + px[7]) / 4
+        val off = 0.025 * minOf(w, h)
+        for (i in 0 until 4) {
+            val ax = px[2 * i]; val ay = px[2 * i + 1]
+            val bx = px[2 * ((i + 1) % 4)]; val by = px[2 * ((i + 1) % 4) + 1]
+            val tx = bx - ax; val ty = by - ay
+            val len = hypot(tx, ty); if (len < 1) return false
+            var nx = ty / len; var ny = -tx / len
+            if (((ax + bx) / 2 - cx) * nx + ((ay + by) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny }
+            var pap = 0
+            for (k in 0 until 40) {
+                val u = 0.1 + 0.8 * k / 39.0
+                val x = Math.round(ax + tx * u + nx * off).toInt(); val y = Math.round(ay + ty * u + ny * off).toInt()
+                if (x in 0 until w && y in 0 until h) pap += pm.pg[y * w + x]
+            }
+            // samples falling outside the picture count as "not paper"
+            if (pap > 0.5 * 40) return false
+        }
+        return true
+    }
+
+    /** Each side has a clear brightness step between just inside and just outside it (or lies on the picture's edge). */
+    private fun contrastOk(pm: PageMap, q: FloatArray): Boolean {
+        val w = pm.w; val h = pm.h
+        val px = DoubleArray(8) { if (it % 2 == 0) q[it] * w.toDouble() else q[it] * h.toDouble() }
+        val cx = (px[0] + px[2] + px[4] + px[6]) / 4; val cy = (px[1] + px[3] + px[5] + px[7]) / 4
+        val off = 0.025 * minOf(w, h)
+        for (i in 0 until 4) {
+            val ax = px[2 * i]; val ay = px[2 * i + 1]
+            val bx = px[2 * ((i + 1) % 4)]; val by = px[2 * ((i + 1) % 4) + 1]
+            val tx = bx - ax; val ty = by - ay
+            val len = hypot(tx, ty); if (len < 1) return false
+            var nx = ty / len; var ny = -tx / len
+            if (((ax + bx) / 2 - cx) * nx + ((ay + by) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny }
+            val diffs = ArrayList<Int>(); var outside = 0
+            for (k in 0 until 40) {
+                val u = 0.1 + 0.8 * k / 39.0
+                val mx = ax + tx * u; val my = ay + ty * u
+                val ox = Math.round(mx + nx * off).toInt(); val oy = Math.round(my + ny * off).toInt()
+                val ix = Math.round(mx - nx * off).toInt(); val iy = Math.round(my - ny * off).toInt()
+                if (ox !in 0 until w || oy !in 0 until h) { outside++; continue }
+                if (ix !in 0 until w || iy !in 0 until h) continue
+                diffs.add(abs((pm.gray[oy * w + ox].toInt() and 255) - (pm.gray[iy * w + ix].toInt() and 255)))
+            }
+            if (outside >= 20) continue
+            if (diffs.size < 10) return false
+            diffs.sort()
+            if (diffs[diffs.size / 2] < 12) return false
+        }
+        return true
+    }
+
+    private fun quadFromPaper(pm: PageMap): FloatArray? {
+        val m = mask8(pm.w, pm.h, pm.pg)
+        val cs = ArrayList<MatOfPoint>()
+        Imgproc.findContours(m, cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+        m.release()
+        val c = cs.maxByOrNull { Imgproc.contourArea(it) } ?: return null
+        if (Imgproc.contourArea(c) < 0.15 * pm.w * pm.h) return null
+        val hull = hullOf(c)
+        val c2 = MatOfPoint2f(*hull.toArray())
+        val peri = Imgproc.arcLength(c2, true)
+        var pts: Array<Point>? = null
+        for (eps in doubleArrayOf(0.01, 0.02, 0.03, 0.05, 0.08)) {
+            val ap = MatOfPoint2f(); Imgproc.approxPolyDP(c2, ap, eps * peri, true)
+            if (ap.total() == 4L) { pts = ap.toArray(); ap.release(); break }
+            ap.release()
+        }
+        if (pts == null) {
+            val rr = Imgproc.minAreaRect(c2)
+            pts = arrayOf(Point(), Point(), Point(), Point()); rr.points(pts)
+        }
+        c2.release(); hull.release()
+        val o = order(pts!!.toList())
+        val q = FloatArray(8) { if (it % 2 == 0) (o[it / 2].x / pm.w).toFloat() else (o[it / 2].y / pm.h).toFloat() }
+        return if (validQuad(q, pm.w.toFloat() / pm.h)) q else null
     }
 
     private fun detectInner(b: Bitmap): FloatArray? {
