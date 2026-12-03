@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -253,7 +254,15 @@ fun DocScreen(id: String, a: Actions) {
                                 toast(ctx, ctx.getString(R.string.new_doc_created, nd.name))
                             }
                         }) { Icon(Icons.Filled.ContentCut, stringResource(R.string.extract_page)) }
-                        IconButton(onClick = { a.go(Scr.Crop(d.id, p)) }) { Icon(Icons.Filled.Crop, stringResource(R.string.crop)) }
+                        IconButton(onClick = { CropHints.clear(d.id, p); a.go(Scr.Crop(d.id, p)) }) {
+                            Box {
+                                Icon(Icons.Filled.Crop, stringResource(R.string.crop))
+                                if (CropHints.has(d.id, p)) Box(
+                                    Modifier.align(Alignment.TopEnd).size(9.dp)
+                                        .background(Color(0xFFE53935), androidx.compose.foundation.shape.CircleShape)
+                                )
+                            }
+                        }
                         IconButton(onClick = { Store.removePage(d, p) }) { Icon(Icons.Filled.Delete, stringResource(R.string.delete_page)) }
                     }
                 }

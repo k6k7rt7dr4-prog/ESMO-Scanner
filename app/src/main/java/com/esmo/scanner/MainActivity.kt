@@ -427,7 +427,7 @@ fun MainApp(act: FragmentActivity) {
         }
     }
 
-    Busy.msg?.let { m ->
+    Busy.msg?.takeIf { !Busy.overlay }?.let { m ->
         Dialog(onDismissRequest = {}) {
             Card {
                 Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {

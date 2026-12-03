@@ -21,6 +21,12 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +52,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -90,9 +97,10 @@ enum class CamMode(@StringRes val label: Int) {
 }
 
 /** A captured photo and the page outline found in it (normalised tl,tr,br,bl) or null. */
-data class Shot(val file: File, val quad: FloatArray?)
+/** One photo; [sure] = the automatic crop confirmed the paper's edges (false → the crop button gets a red dot). */
+data class Shot(val file: File, val quad: FloatArray?, val sure: Boolean = true)
 
-private enum class Stage { CAPTURE, CROP, PAGES }
+private enum class Stage { CAPTURE, SCAN, CROP, PAGES }
 
 private val Red = Color(0xFFE3262F)
 private val REVIEW_FILTERS = listOf(
@@ -239,6 +247,8 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
     var armQuad by remember { mutableStateOf<FloatArray?>(null) }
     var stableProgress by remember { mutableFloatStateOf(0f) }
     val track = remember { LiveTrack() }
+    // set by startReview (declared before finish) to run finish once the pages are checked
+    var pendingFinish by remember { mutableStateOf(false) }
 
     val sel43 = remember {
         ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
@@ -329,36 +339,52 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
     }
     DisposableEffect(Unit) { onDispose { worker.shutdown(); analyzer.shutdown() } }
 
-    /** Detect/refine the page outline on every shot, then open the crop step. */
+    /**
+     * Like CamScanner: no crop screen after shooting. The page outline of every shot is found and checked
+     * on the full photo while a scan animation plays; single-page modes then go straight to the finished
+     * page, multi-page modes to the page list. The crop can still be changed from there (red dot = not sure).
+     */
     fun startReview() {
         val list = shots.toList()
         if (list.isEmpty()) return
         // Counting looks at objects, not a sheet of paper: keep the whole frame.
         val detectEdges = autoCrop && mode != CamMode.COUNT
+        val goFinish = !mode.multi || mode == CamMode.ID
+        stage = Stage.SCAN
+        Busy.overlay = true
         scope.launch {
             try {
                 val refined = withContext(Dispatchers.Default) {
                     list.mapIndexed { i, s ->
                         Busy.msg = ctx.getString(R.string.busy_detect, i + 1, list.size)
-                        if (!detectEdges) return@mapIndexed s.copy(quad = Cv.FULL)
-                        val img = Img.decode(s.file, 1200)
-                        val found = img?.let { Cv.detect(it) }
+                        if (!detectEdges) return@mapIndexed s.copy(quad = Cv.FULL, sure = true)
+                        val img = Img.decode(s.file, 1200) ?: return@mapIndexed s.copy(quad = s.quad ?: Cv.FULL, sure = false)
+                        val (fq, fs) = Cv.detectS(img)
                         // the live outline gets the same check: it must follow the paper's real edges
-                        val live = s.quad?.let { lq -> if (img != null) Cv.checkQuad(img, lq.copyOf()) else lq }
-                        val q = when {
-                            found != null && live != null -> if (maxDist(found, live) < 0.1f) found else live
-                            found != null -> found
-                            live != null -> live
-                            else -> Cv.FULL
+                        val (lq, ls) = s.quad?.let { Cv.checkQuadS(img, it.copyOf()) } ?: (null to false)
+                        val (q, sure) = when {
+                            fq != null && lq != null -> when {
+                                maxDist(fq, lq) < 0.1f -> fq to (fs || ls)
+                                fs -> fq to true
+                                ls -> lq to true
+                                else -> fq to false
+                            }
+                            fq != null -> fq to fs
+                            lq != null -> lq to ls
+                            else -> Cv.FULL to (fs || ls) // sure = the page fills the whole photo
                         }
-                        s.copy(quad = q)
+                        s.copy(quad = q, sure = sure)
                     }
                 }
                 shots.clear(); shots.addAll(refined)
                 cropIdx = 0
+                if (goFinish) pendingFinish = true else { stage = Stage.PAGES; Busy.overlay = false }
+            } catch (e: Exception) {
+                Busy.overlay = false
                 stage = Stage.CROP
+                errToast(ctx, e)
             } finally {
-                Busy.msg = null
+                if (!goFinish) Busy.msg = null
             }
         }
     }
@@ -409,8 +435,8 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
             delay(100)
             val q = liveQuad
             val held = SystemClock.uptimeMillis() - stableSince
-            stableProgress = if (q != null && armed && !busyShot) (held / 1300f).coerceIn(0f, 1f) else 0f
-            if (q != null && armed && !busyShot && held >= 1300) shoot()
+            stableProgress = if (q != null && armed && !busyShot) (held / 900f).coerceIn(0f, 1f) else 0f
+            if (q != null && armed && !busyShot && held >= 900) shoot()
         }
         stableProgress = 0f
     }
@@ -419,6 +445,9 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
         val list = shots.toList()
         val f = filter
         val m = mode
+        val back = stage.takeIf { it != Stage.SCAN } ?: if (m.multi && m != CamMode.ID) Stage.PAGES else Stage.CROP
+        stage = Stage.SCAN
+        Busy.overlay = true
         scope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
@@ -467,9 +496,12 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                                 val q = s.quad?.takeIf { !it.contentEquals(Cv.FULL) }
                                 val ps = PageSrc("", q, 0, f, st)
                                 Triple(orig, ps, Store.renderFrom(orig, ps))
-                            }) { i, _, r ->
+                            }) { i, s, r ->
                                 Busy.msg = ctx.getString(R.string.busy_processing, minOf(i + 2, list.size), list.size)
-                                if (r != null) Store.addRendered(doc, r.first, r.second, r.third)
+                                if (r != null) {
+                                    val n = Store.addRendered(doc, r.first, r.second, r.third)
+                                    if (!s.sure) CropHints.unsure[CropHints.key(doc.id, n)] = true
+                                }
                             }
                         }
                     }
@@ -493,7 +525,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                 when {
                     m == CamMode.COUNT -> { a.back(); a.go(Scr.Count(pdf!!.path)) }
                     target != null -> { toast(ctx, ctx.getString(R.string.added_n_pages, list.size)); a.back() }
-                    pdf != null -> ready = doc to pdf
+                    pdf != null -> { stage = Stage.PAGES; ready = doc to pdf }
                     m == CamMode.DOCS -> { a.back(); a.go(Scr.DocS(doc.id)); doc.pages.firstOrNull()?.let { a.go(Scr.Edit(doc.id, it)) } }
                     m == CamMode.TEXT || m == CamMode.TRANSLATE -> {
                         Busy.msg = ctx.getString(R.string.busy_ocr)
@@ -504,19 +536,34 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     else -> { a.back(); a.go(Scr.DocS(doc.id)) }
                 }
             } catch (e: Exception) {
+                stage = back
                 errToast(ctx, e)
             } finally {
                 Busy.msg = null
+                Busy.overlay = false
             }
         }
+    }
+
+    DisposableEffect(Unit) { onDispose { Busy.overlay = false } }
+    LaunchedEffect(pendingFinish) { if (pendingFinish) { pendingFinish = false; finish() } }
+
+    // ------------------------------------------------------------------ SCAN animation (while the pages are prepared)
+    if (stage == Stage.SCAN && shots.isNotEmpty()) {
+        BackHandler {} // the work is short and must not be interrupted half-way
+        ScanSweep(shots.last(), Busy.msg)
+        ready?.let { (d, pdf) -> PdfReadyDialog(d, pdf, a) { ready = null } }
+        return
     }
 
     // ------------------------------------------------------------------ CROP step
     if (stage == Stage.CROP && shots.isNotEmpty()) {
         val multi = mode.multi
-        BackHandler { if (multi) stage = Stage.CAPTURE else { shots.clear(); stage = Stage.CAPTURE } }
+        BackHandler { if (multi) stage = Stage.PAGES else { shots.clear(); stage = Stage.CAPTURE } }
         val i = cropIdx.coerceIn(0, shots.lastIndex)
         val shot = shots[i]
+        // the user has looked at this crop: no more red dot
+        LaunchedEffect(i, shot.sure) { if (!shot.sure) shots[i] = shot.copy(sure = true) }
         val img by produceState<ImageBitmap?>(null, shot.file) {
             value = withContext(Dispatchers.IO) { Img.decode(shot.file, 1600)?.asImageBitmap() }
         }
@@ -524,7 +571,7 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
             topBar = {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = { if (multi) stage = Stage.CAPTURE else { shots.clear(); stage = Stage.CAPTURE } }) {
+                        IconButton(onClick = { if (multi) stage = Stage.PAGES else { shots.clear(); stage = Stage.CAPTURE } }) {
                             Icon(Icons.Filled.ArrowBack, stringResource(R.string.retake))
                         }
                     },
@@ -600,6 +647,14 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                     Card(onClick = { cropIdx = idx; stage = Stage.CROP }) {
                         Box {
                             ShotThumb(s, Modifier.fillMaxWidth().aspectRatio(0.72f))
+                            // crop shortcut; red dot when the automatic crop was not sure
+                            Box(
+                                Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(6.dp),
+                            ) {
+                                Icon(Icons.Filled.Crop, stringResource(R.string.crop), tint = Color.White, modifier = Modifier.size(18.dp))
+                                if (!s.sure) Box(Modifier.align(Alignment.TopEnd).size(8.dp).background(Color(0xFFE53935), CircleShape))
+                            }
                             Box(
                                 Modifier.align(Alignment.TopStart).padding(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
                                     .padding(horizontal = 9.dp, vertical = 2.dp),
@@ -642,9 +697,9 @@ fun CameraScreen(target: String?, startMode: String?, a: Actions) {
                 val oy = (size.height - ch) / 2
                 val pts = (0 until 4).map { Offset(ox + q[2 * it] * cw, oy + q[2 * it + 1] * ch) }
                 val path = Path().apply { moveTo(pts[0].x, pts[0].y); for (k in 1 until 4) lineTo(pts[k].x, pts[k].y); close() }
-                drawPath(path, Red.copy(alpha = 0.22f))
-                drawPath(path, Red, style = Stroke(3.dp.toPx()))
-                pts.forEach { drawCircle(Color.White, 6.dp.toPx(), it); drawCircle(Red, 6.dp.toPx(), it, style = Stroke(2.dp.toPx())) }
+                // light and thin: shows the page was found without covering it
+                drawPath(path, Red.copy(alpha = 0.07f))
+                drawPath(path, Red.copy(alpha = 0.75f), style = Stroke(1.6.dp.toPx()))
             }
         } else {
             Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -773,6 +828,45 @@ private fun ShotThumb(s: Shot, modifier: Modifier) {
         val b = bmp
         if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    }
+}
+
+/**
+ * The scan animation: the photo, cropped to the page found, with a bright line sweeping over it while the
+ * pages are being prepared in the background (it never adds waiting time).
+ */
+@Composable
+private fun ScanSweep(s: Shot, msg: String?) {
+    val bmp by produceState<ImageBitmap?>(null, s.file, s.quad?.contentHashCode()) {
+        value = withContext(Dispatchers.Default) {
+            val b = Img.decode(s.file, 1000) ?: return@withContext null
+            val q = s.quad
+            (if (q != null && !q.contentEquals(Cv.FULL)) Cv.warpNorm(b, q) else b).asImageBitmap()
+        }
+    }
+    val t = rememberInfiniteTransition(label = "scan")
+    val y by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse), label = "y")
+    Box(Modifier.fillMaxSize().background(Color(0xFF101010)), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) {
+            val ar = b.width.toFloat() / b.height
+            Box(Modifier.padding(28.dp).fillMaxWidth().aspectRatio(ar, matchHeightConstraintsFirst = ar < 0.8f)) {
+                Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Canvas(Modifier.fillMaxSize()) {
+                    val ly = y * size.height
+                    // glow above the line, then the line itself
+                    drawRect(
+                        Brush.verticalGradient(listOf(Color.Transparent, Red.copy(alpha = 0.35f)), startY = ly - 90.dp.toPx(), endY = ly),
+                        topLeft = Offset(0f, ly - 90.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 90.dp.toPx()),
+                    )
+                    drawLine(Red, Offset(0f, ly), Offset(size.width, ly), strokeWidth = 3.dp.toPx())
+                }
+            }
+        } else CircularProgressIndicator(color = Red)
+        if (msg != null) Text(
+            msg, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp),
+        )
     }
 }
 

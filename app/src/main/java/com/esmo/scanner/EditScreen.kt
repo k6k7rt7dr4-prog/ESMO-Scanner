@@ -195,7 +195,9 @@ fun EditScreen(id: String, page: String, a: Actions) {
                 else CircularProgressIndicator()
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-                ToolBtn(Icons.Filled.Crop, stringResource(R.string.crop)) { a.back(); a.go(Scr.Crop(d.id, page)) }
+                ToolBtn(Icons.Filled.Crop, stringResource(R.string.crop), dot = CropHints.has(d.id, page)) {
+                    CropHints.clear(d.id, page); a.back(); a.go(Scr.Crop(d.id, page))
+                }
                 ToolBtn(Icons.Filled.RotateLeft, stringResource(R.string.rotate_left)) { rot -= 90 }
                 ToolBtn(Icons.Filled.RotateRight, stringResource(R.string.rotate_right)) { rot += 90 }
                 ToolBtnSel(Icons.Filled.BorderClear, stringResource(R.string.clean_edges), edges) {

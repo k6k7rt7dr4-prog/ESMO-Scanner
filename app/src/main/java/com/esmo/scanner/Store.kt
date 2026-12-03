@@ -42,6 +42,16 @@ class Doc(
 /** Global "working..." message shown as a progress dialog. */
 object Busy {
     var msg by mutableStateOf<String?>(null)
+    /** True while a screen shows its own progress (the camera's scan animation): no dialog then. */
+    var overlay by mutableStateOf(false)
+}
+
+/** Pages whose automatic crop was not certain: their crop button shows a red dot until the crop is opened. */
+object CropHints {
+    val unsure = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    fun key(doc: String, page: String) = "$doc/$page"
+    fun has(doc: String, page: String) = unsure.containsKey(key(doc, page))
+    fun clear(doc: String, page: String) { unsure.remove(key(doc, page)) }
 }
 
 /** Documents live in filesDir/docs/<id>/ with page JPEGs, original photos (o_*.jpg) and meta.json. */

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,7 +53,7 @@ fun Thumb(file: File?, maxDim: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ToolBtn(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ToolBtn(icon: ImageVector, label: String, modifier: Modifier = Modifier, dot: Boolean = false, onClick: () -> Unit) {
     Column(
         modifier
             .clip(RoundedCornerShape(14.dp))
@@ -63,7 +65,11 @@ fun ToolBtn(icon: ImageVector, label: String, modifier: Modifier = Modifier, onC
         Box(
             Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) }
+        ) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            // red dot = "please check this" (e.g. the automatic crop was not sure)
+            if (dot) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(10.dp).background(Color(0xFFE53935), CircleShape))
+        }
         Spacer(Modifier.height(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, textAlign = TextAlign.Center)
     }

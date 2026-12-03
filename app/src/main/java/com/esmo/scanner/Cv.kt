@@ -1079,10 +1079,17 @@ object Cv {
      * searched; every convex 4-sided candidate is scored by area x edge-support so the outline must
      * follow real edges. Returns tl,tr,br,bl normalised 0..1, or null.
      */
-    fun detect(b: Bitmap): FloatArray? {
+    fun detect(b: Bitmap): FloatArray? = detectS(b).first
+
+    /**
+     * Page outline plus how sure it is. Sure = real paper edges were confirmed, or the page clearly fills
+     * the whole picture (then the outline is null: keep everything). Not sure = the outline was guessed
+     * from the paper's colour or nothing reliable was found; the app then asks the user to check the crop.
+     */
+    fun detectS(b: Bitmap): Pair<FloatArray?, Boolean> {
         val q = PageAi.detect(b)?.let { refineQuad(b, it) }
             ?: if (ready) try { detectInner(b) } catch (e: Throwable) { null } else null
-        return if (ready) try { checkQuad(b, q) } catch (e: Throwable) { q } else q
+        return if (ready) try { checkQuadS(b, q) } catch (e: Throwable) { q to false } else q to false
     }
 
     /** Paper map of a photo (~600 px): 1 where the page is (paper, plus the ink and pictures it surrounds). */
@@ -1137,25 +1144,27 @@ object Cv {
      *   page (along text or a picture) is rejected and the outline is rebuilt from the paper itself;
      * - when nothing reliable is found, the whole picture is kept rather than losing any text.
      */
-    fun checkQuad(b: Bitmap, q: FloatArray?): FloatArray? {
-        val pm = pageMap(b) ?: return q
+    fun checkQuad(b: Bitmap, q: FloatArray?): FloatArray? = checkQuadS(b, q).first
+
+    fun checkQuadS(b: Bitmap, q: FloatArray?): Pair<FloatArray?, Boolean> {
+        val pm = pageMap(b) ?: return q to false
         val w = pm.w; val h = pm.h
         // 0. a detected outline whose every side separates two different surfaces (page | table) is real,
         //    even on a white desk where the table looks almost like paper
-        if (q != null && contrastOk(pm, q)) return q
+        if (q != null && contrastOk(pm, q)) return q to true
         // 1. page fills the picture?
         val r = max(2, (0.02 * minOf(w, h)).toInt())
         var ringN = 0; var ringP = 0
         for (y in 0 until h) for (x in 0 until w) {
             if (x < r || y < r || x >= w - r || y >= h - r) { ringN++; ringP += pm.pg[y * w + x] }
         }
-        if (ringP >= 0.85 * ringN) return null
+        if (ringP >= 0.85 * ringN) return null to true
         // 2. every side must have something other than paper just outside it
-        if (q != null && sidesOk(pm, q)) return q
+        if (q != null && sidesOk(pm, q)) return q to true
         // 3. outline of the paper region itself
         val fromPaper = quadFromPaper(pm)
-        if (fromPaper != null && sidesOk(pm, fromPaper)) return fromPaper
-        return null
+        if (fromPaper != null && sidesOk(pm, fromPaper)) return fromPaper to false
+        return null to false
     }
 
     private fun sidesOk(pm: PageMap, q: FloatArray): Boolean {
