@@ -170,7 +170,7 @@ fun HomeScreen(a: Actions) {
                     Column(Modifier.padding(vertical = 4.dp)) {
                         tools.chunked(4).forEach { row ->
                             Row(Modifier.fillMaxWidth()) {
-                                row.forEach { t -> ToolBtn(t.icon, t.label, Modifier.weight(1f), t.onClick) }
+                                row.forEach { t -> ToolBtn(t.icon, t.label, Modifier.weight(1f), onClick = t.onClick) }
                                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
